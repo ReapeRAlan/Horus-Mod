@@ -61,7 +61,7 @@ namespace HorusMod
         private void Awake()
         {
             Logger = base.Logger;
-            HorusLog.Info("Bootstrap", $"[Horus:Bootstrap] Horus Mod v{PluginVersion} (local.2) loaded at {DateTime.Now:O}");
+            HorusLog.Info("Bootstrap", $"[Horus:Bootstrap] Horus Mod v{PluginVersion} (local.3) loaded at {DateTime.Now:O}");
             try
             {
                 var assemblyPath = typeof(HorusPlugin).Assembly.Location;

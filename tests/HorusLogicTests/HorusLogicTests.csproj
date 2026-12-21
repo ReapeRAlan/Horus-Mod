@@ -16,6 +16,7 @@
     <Compile Include="../../src/Economy/RtsEconomyData.cs" Link="RtsEconomyData.cs" />
     <Compile Include="../../src/Economy/RtsBudgetPersistence.cs" Link="RtsBudgetPersistence.cs" />
     <Compile Include="../../src/Core/CustomGroupPath.cs" Link="CustomGroupPath.cs" />
+    <Compile Include="../../src/Economy/RtsMatchLifecycle.cs" Link="RtsMatchLifecycle.cs" />
     <Compile Include="../../src/Economy/RtsPersistence.cs" Link="RtsPersistence.cs" />
     <Compile Include="../../src/Interaction/HorusTextInputPolicy.cs" Link="HorusTextInputPolicy.cs" />
     <Compile Include="../../src/Interaction/FocusViewPolicy.cs" Link="FocusViewPolicy.cs" />

@@ -1889,8 +1889,13 @@ namespace HorusMod.Core
             if (economyManager?.ConfigSaveBlocked == true)
                 GUILayout.Label(BudgetRecovery, HorusTheme.Notice);
 
+            if (economyManager == null || economyManager.CurrentMode != HorusMode.RtsCommander) return;
             var factions = FactionRegistry.factions;
-            if (factions == null || factions.Count == 0) return;
+            if (!economyManager.MatchReady || factions == null || factions.Count == 0)
+            {
+                GUILayout.Label(economyManager.MatchUnavailableReason ?? "No registered factions.", HorusTheme.Notice);
+                return;
+            }
 
             // Per-faction economy display
             for (int i = 0; i < factions.Count; i++)
@@ -1929,6 +1934,9 @@ namespace HorusMod.Core
                 GUILayout.EndHorizontal();
 
                 GUI.color = prevColor;
+
+                if (factions[i] != null && FactionRegistry.HQFromFaction(factions[i]) == null)
+                    GUILayout.Label($"{fname} has no active HQ. Its factories cannot produce.", HorusTheme.Notice);
 
                 // Host-only budget cheats
                 if (HorusPermissions.CanSpawn() && i == selectedFactionIndex)
@@ -2027,9 +2035,8 @@ namespace HorusMod.Core
             if (HorusPermissions.CanSpawn())
             {
                 GUILayout.Space(3);
-                if (GUILayout.Button("↺ Reset Match Economy"))
+                if (GUILayout.Button("↺ Reset Match Economy") && economyManager.ResetMatchEconomy())
                 {
-                    economyManager.InitializeMatch();
                     HorusLog.Info("UI", "[RTS Economy] Match economy reset by host.");
                     if (SceneSingleton<GameplayUI>.i != null)
                     {
@@ -2095,9 +2102,11 @@ namespace HorusMod.Core
             GUILayout.Space(5);
             if (!Section("RTS Factories & Production", ref showFactoryTools)) return;
 
-            bool paused = economyManager?.CurrentMode == HorusMode.Sandbox;
+            bool paused = economyManager?.CurrentMode == HorusMode.Sandbox || economyManager?.MatchReady != true;
             bool blocked = manager.PresetsReadFailed || manager.SnapshotReadFailed;
             if (blocked) DrawFactoryFileWarning(manager);
+            else if (paused && economyManager?.CurrentMode == HorusMode.RtsCommander)
+                GUILayout.Label("Factories are paused while the economy is unavailable.", HorusTheme.Notice);
             else GUILayout.Label(paused ? "Shared factories - paused in Sandbox. Switch to RTS to produce."
                                         : "Shared factories - switching to Sandbox pauses production.",
                                  paused ? HorusTheme.Notice : HorusTheme.Hint);
@@ -2109,7 +2118,7 @@ namespace HorusMod.Core
 
             if (manager.activeFactories.Count == 0)
             {
-                GUILayout.Label(!blocked && paused && isHost && !manager.InstancesInitialized
+                GUILayout.Label(!blocked && economyManager?.CurrentMode == HorusMode.Sandbox && isHost && !manager.InstancesInitialized
                     ? "Use Load Factories to see saved sites in Sandbox. Entering RTS also loads them automatically."
                     : "No factories loaded.", HorusTheme.Hint);
             }
@@ -2120,7 +2129,8 @@ namespace HorusMod.Core
                 {
                     var factory = manager.activeFactories[i];
                     string prefix = selectedFactory == factory ? "* " : "  ";
-                    string status = !factory.enabled ? "OFF" : paused || blocked ? "PAUSED" : "ON";
+                    string status = !factory.enabled ? "OFF" :
+                        paused || blocked || !manager.TryGetFactoryHQ(factory, out _, out _) ? "PAUSED" : "ON";
                     if (GUILayout.Button($"{prefix}{i + 1}. {factory.displayName} ({factory.factionName}) - {status}"))
                     {
                         pendingFactorySelection = factory;

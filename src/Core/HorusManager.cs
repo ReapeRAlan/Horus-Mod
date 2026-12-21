@@ -405,8 +405,9 @@ namespace HorusMod.Core
                 ToggleHorusMode();
             }
             
-            // Clear factory/economy state
-            economyManager?.ResetRuntimeState();
+            // Additive scenes can unload within a running mission. Its budgets,
+            // live anchors and timers still belong to that mission.
+            if (!MissionManager.IsRunning) economyManager?.ResetRuntimeState();
             selectedFactory = null;
             pendingFactorySelection = null;
             pendingFactoryDelete = null;
@@ -418,12 +419,15 @@ namespace HorusMod.Core
             // Log readiness of each service individually — these may be null during loading screens
             HorusLog.Info("Core", $"[HORUS LIFECYCLE] Spawner.i: {(Spawner.i != null ? "READY" : "NOT READY")}");
             HorusLog.Info("Core", $"[HORUS LIFECYCLE] Encyclopedia.i: {(Encyclopedia.i != null ? "READY" : "NOT READY")}");
-            HorusLog.Info("Core", $"[HORUS LIFECYCLE] FactionRegistry: {(FactionRegistry.factions != null ? $"READY ({FactionRegistry.factions.Count} factions)" : "NOT READY")}");
+            var factions = FactionRegistry.factions;
+            bool factionsReady = factions != null && factions.Count > 0 &&
+                factions.TrueForAll(f => f != null && !string.IsNullOrWhiteSpace(f.factionName));
+            HorusLog.Info("Core", $"[HORUS LIFECYCLE] FactionRegistry: {(factionsReady ? $"READY ({factions.Count} factions)" : "NOT READY")}");
             HorusLog.Info("Core", $"[HORUS LIFECYCLE] GameManager.gameState: {GameManager.gameState}");
             HorusLog.Info("Core", $"[HORUS LIFECYCLE] RtsEconomyManager: {(economyManager != null ? "READY" : "NOT READY")}");
             HorusLog.Info("Core", $"[HORUS LIFECYCLE] RtsFactoryManager: {(RtsFactoryManager.Instance != null ? "READY" : "NOT READY")}");
 
-            bool allReady = Spawner.i != null && Encyclopedia.i != null && FactionRegistry.factions != null;
+            bool allReady = MissionManager.IsRunning && Spawner.i != null && Encyclopedia.i != null && factionsReady;
             lastLifecycleEvent = allReady ? "Mission services ready" : "Mission loaded (some services pending)";
             HorusLog.Info("Core", $"[HORUS LIFECYCLE] {lastLifecycleEvent}");
         }
@@ -1029,7 +1033,10 @@ namespace HorusMod.Core
             }
             GUILayout.Label($"Consumes budget: {(f.consumeBudgetForProduction ? "Yes" : "No")}");
             string runtimeStatus = economyManager?.CurrentMode == HorusMode.Sandbox
-                ? "Paused in Sandbox" : string.IsNullOrEmpty(f.lastStatus) ? "Ready" : f.lastStatus;
+                ? "Paused in Sandbox" : economyManager?.MatchReady != true
+                ? economyManager?.MatchUnavailableReason ?? "Economy unavailable"
+                : !manager.TryGetFactoryHQ(f, out _, out string unavailable) ? unavailable
+                : string.IsNullOrEmpty(f.lastStatus) ? "Ready" : f.lastStatus;
             GUILayout.Label($"Runtime status: {runtimeStatus}", HorusTheme.LabelWrap);
 
             GUILayout.Label($"Production queue (current index: {f.currentProductionIndex}):");

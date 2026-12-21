@@ -5,7 +5,7 @@ A Game Master/Free Camera utility mod for Nuclear Option (formerly known as Zeus
 > [!NOTE]
 > **Horus Starter 1.4.4 release candidate** for Nuclear Option 0.35, based on v1.4.3. We reproduced a placement failure with the original v1.4.3 binary in a local test on Steam build 27525286. The original report did not identify the Horus build or the exact game version.
 
-Check `BepInEx/LogOutput.log` for **Horus Mod v1.4.4 (local.2)**. See [validation and coverage limits](docs/validation-1.4.4.md). Run `dotnet run --project tests/HorusLogicTests/HorusLogicTests.csproj -c Release` for the offline regression suite.
+Check `BepInEx/LogOutput.log` for **Horus Mod v1.4.4 (local.3)**. See [validation and coverage limits](docs/validation-1.4.4.md). Run `dotnet run --project tests/HorusLogicTests/HorusLogicTests.csproj -c Release` for the offline regression suite.
 
 Build with the .NET 8 SDK and BepInEx 5 installed in the game directory. Set `$game` to that directory. Run `dotnet build HorusMod.csproj -c Release "-p:NuclearOptionDir=$game" -p:SkipPluginCopy=true` to build without installing. The project targets .NET Framework 4.7.2 for the Unity 6 game references.
 
@@ -136,6 +136,10 @@ By default, Horus can delete only units it spawned in the current session. Terra
 
 On the **RTS** tab, choose **Sandbox Mode** for free placement or **RTS Commander Mode** for paid placement. Sandbox pauses factory production and income. Entering RTS resets faction budgets. Switching modes within one mission keeps the live factories, production timers and tracked units.
 
+If you restart the mission while RTS is selected, leave the mode unchanged. Horus initializes budgets automatically as the game registers factions. A late faction gets its own balance. Ordinary updates and temporary service interruptions preserve existing purchases. **Reset Match Economy** deliberately resets balances.
+
+With no registered factions, RTS displays **No registered factions** and leaves saved sites untouched during automatic startup. A registered faction can have a budget without a headquarters. Its factories remain paused until it has an active HQ. A saved site whose faction name does not match its index also stays paused to avoid charging another team.
+
 - **Manual placement** normally takes one click after selecting a unit. With `RequireDeploymentConfirmation=true`, the first click arms the purchase and the next click deploys it. This is separate from **Arm Factory Placement**.
 - **Group purchases** are disabled by default in RTS. Turn group spawning off to buy a single unit, or set `RTS / AllowGroupPurchasesInRtsMode=true` to allow groups. Horus checks the whole requested group and charges for successful spawns.
 - **Prices and caps** come from `BepInEx/config/HorusMod/rts_economy.json`. A `jsonKey` override sets the price directly. Otherwise Horus uses `UnitDefinition.value` times `unitCostMultiplier`. Manual purchases check the faction budget and, when enabled, a positive faction unit cap.
@@ -155,7 +159,7 @@ Each factory checks its own live production limit. When both the global and per-
 
 **Save Factories** records global position, heading, building, faction, queue, elapsed production time, rally point and settings. Edits can also trigger autosave. The installation shares one saved list across maps. Back it up before changing scenarios.
 
-After a restart, the Sandbox list starts empty. Use **Load Factories** to inspect saved sites immediately. If the list has not been loaded yet, Horus reads it on the first switch to RTS or before creating the first Sandbox factory. Loading a saved list can replace live edits. A legacy file containing only a version number has no sites to restore.
+After a restart in Sandbox, the list starts empty. Restarting a mission while RTS stays active automatically restores the saved sites once the mission and roster are ready. Use **Load Factories** to inspect saved sites immediately. If the list has not been loaded yet, Horus reads it on the first switch to RTS or before creating the first Sandbox factory. Loading a saved list can replace live edits. A legacy file containing only a version number has no sites to restore.
 
 Horus recreates its own buildings at saved sites when possible. Look for **Horus building present** and use **Focus factory building** to inspect the result. An attached factory needs its original unit to be found again. A fresh mission starts with zero live produced units. The save excludes spawned vehicles and budget balances.
 

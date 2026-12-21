@@ -131,7 +131,7 @@ namespace HorusMod.Economy
                             continue;
                         }
                         if (!factory.generateIncome || factory.incomePerMinute <= 0f ||
-                            !CanUseFactoryFaction(factory.factionId, out _)) continue;
+                            !TryGetFactoryHQ(factory, out _, out _)) continue;
                         if (!IsFactoryAnchorOperational(factory, true, out string anchorReason))
                         {
                             LogBlocked(factory, "income-anchor", $"[HORUS RTS] Factory income skipped: {anchorReason}");
@@ -161,7 +161,7 @@ namespace HorusMod.Economy
         private void ProcessFactoryProduction(RtsFactory factory, RtsEconomyManager economyManager)
         {
             if (factory == null) return;
-            if (!CanUseFactoryFaction(factory.factionId, out string factionReason))
+            if (!TryGetFactoryHQ(factory, out _, out string factionReason))
             {
                 factory.lastStatus = factionReason;
                 LogBlocked(factory, "production-faction", $"[HORUS RTS] Factory production blocked: {factionReason}");
@@ -219,6 +219,11 @@ namespace HorusMod.Economy
             bool consumes = config.settings.productionConsumesBudget && factory.consumeBudgetForProduction;
             if (consumes)
             {
+                if (economyManager.GetFactionState(factory.factionId) == null)
+                {
+                    factory.lastStatus = "Waiting for faction economy";
+                    return;
+                }
                 float currentBudget = economyManager.GetBudget(factory.factionId);
                 if (currentBudget < cost)
                 {
@@ -390,18 +395,17 @@ namespace HorusMod.Economy
                 // If anchorUnit is already set and alive, skip
                 if (factory.anchorUnit != null && !IsDeadUnit(factory.anchorUnit)) continue;
 
+                if (!TryGetFactoryHQ(factory, out FactionHQ hq, out string unavailable))
+                {
+                    factory.lastStatus = unavailable;
+                    continue;
+                }
+
                 // Resolve visual building name
                 var preset = config?.factoryPresets?.FirstOrDefault(p => string.Equals(p.presetName, factory.presetName ?? factory.displayName, StringComparison.OrdinalIgnoreCase));
                 string visualBuildingName = RtsPersistence.SavedVisual(factory.visualBuilding, preset?.visualBuilding);
 
                 if (string.IsNullOrEmpty(visualBuildingName)) continue;
-
-                int faction = factory.factionId;
-                var factions = FactionRegistry.factions;
-                if (factions == null || faction < 0 || faction >= factions.Count) continue;
-
-                Faction factionObj = factions[faction];
-                FactionHQ hq = FactionRegistry.HQFromFaction(factionObj);
 
                 // Saved sites are already global. The floating origin can change between missions.
                 var globalPos = new GlobalPosition(factory.globalX, factory.globalY, factory.globalZ);
@@ -1124,17 +1128,26 @@ namespace HorusMod.Economy
             }
         }
 
-        public bool CanUseFactoryFaction(int factionIndex, out string reason)
+        public bool CanUseFactoryFaction(int factionIndex, out string reason) =>
+            TryGetFactionHQ(factionIndex, null, out _, out reason);
+
+        internal bool TryGetFactoryHQ(RtsFactory factory, out FactionHQ hq, out string reason) =>
+            TryGetFactionHQ(factory.factionId, factory.factionName, out hq, out reason);
+
+        private static bool TryGetFactionHQ(int factionIndex, string savedName, out FactionHQ hq, out string reason)
         {
+            hq = null;
             var factions = FactionRegistry.factions;
+            bool saved = !string.IsNullOrWhiteSpace(savedName);
             if (factions == null || factions.Count == 0)
             {
-                reason = "Playable factions are not loaded yet";
+                reason = "No playable factions registered";
                 return false;
             }
             if (factionIndex < 0 || factionIndex >= factions.Count)
             {
-                reason = "Factories cannot use Neutral; select a playable faction";
+                reason = saved ? $"Saved faction '{savedName}' is not registered at its saved index"
+                               : "Factories cannot use Neutral. Select a playable faction";
                 return false;
             }
             Faction faction = factions[factionIndex];
@@ -1143,7 +1156,13 @@ namespace HorusMod.Economy
                 reason = $"Faction {factionIndex} is unavailable";
                 return false;
             }
-            if (FactionRegistry.HQFromFaction(faction) == null)
+            if (saved && !string.Equals(savedName, faction.factionName, StringComparison.OrdinalIgnoreCase))
+            {
+                reason = $"Saved faction '{savedName}' does not match '{faction.factionName}'. Factory paused";
+                return false;
+            }
+            hq = FactionRegistry.HQFromFaction(faction);
+            if (hq == null)
             {
                 reason = $"Faction '{faction.factionName}' has no active HQ";
                 return false;
@@ -1776,7 +1795,7 @@ namespace HorusMod.Economy
                 factory.lastStatus = "Attached anchor is missing";
                 HorusLog.Warning("Factory", $"[HORUS RTS] Factory loaded inactive because attached anchor is missing: {factory.displayName} anchor={factory.anchorUnitName}");
             }
-            if (!CanUseFactoryFaction(factory.factionId, out string factionReason))
+            if (!TryGetFactoryHQ(factory, out _, out string factionReason))
             {
                 factory.lastStatus = factionReason;
                 HorusLog.Warning("Factory", $"[HORUS RTS] Factory loaded inactive: {factory.displayName}: {factionReason}");

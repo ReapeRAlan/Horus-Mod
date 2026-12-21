@@ -28,9 +28,11 @@ namespace HorusMod.Economy
         private readonly Dictionary<string, float> unitCostLookup = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
 
         // ─── Runtime State ───────────────────────────────────────────────────────
-        private readonly Dictionary<int, FactionEconomyState> factionStates = new Dictionary<int, FactionEconomyState>();
+        private readonly RtsMatchLifecycle<FactionEconomyState> match;
+        private readonly List<string> factionNames = new List<string>();
         private float lastIncomeTickTime;
-        private bool matchInitialized;
+        internal bool MatchReady => match.Ready;
+        internal string MatchUnavailableReason => match.UnavailableReason;
 
         // ─── Deployment Confirmation State ───────────────────────────────────────
         public bool IsDeploymentArmed { get; private set; }
@@ -47,6 +49,7 @@ namespace HorusMod.Economy
         public RtsEconomyManager()
         {
             Instance = this;
+            match = new RtsMatchLifecycle<FactionEconomyState>(state => state.FactionName, CreateFactionState);
             LoadOrCreateConfig();
             new RtsFactoryManager();
         }
@@ -88,43 +91,56 @@ namespace HorusMod.Economy
 
         // ─── Match Lifecycle ─────────────────────────────────────────────────────
 
-        /// <summary>
-        /// Initializes faction economy states from the config. Call once when switching to RTS mode
-        /// or at the start of a match.
-        /// </summary>
+        private FactionEconomyState CreateFactionState(string name, FactionEconomyState previous)
+        {
+            var entry = budgetStore.FindBudget(name);
+            var state = new FactionEconomyState
+            {
+                FactionName = name,
+                Budget = entry?.startingBudget ?? 5000f,
+                IncomePerTick = entry?.incomePerTick ?? 50f,
+                UnitCap = entry?.unitCap ?? 30
+            };
+            if (previous != null)
+            {
+                state.TrackedUnits.AddRange(previous.TrackedUnits);
+                state.CleanDeadUnits();
+            }
+            HorusLog.Info("Economy", $"[RTS Economy] Init faction '{name}': budget={state.Budget}, income={state.IncomePerTick}/tick, cap={state.UnitCap}");
+            return state;
+        }
+
         public void InitializeMatch()
         {
+            if (CurrentMode == HorusMode.RtsCommander) PrepareMatch();
+        }
+
+        internal bool ResetMatchEconomy()
+        {
+            if (CurrentMode != HorusMode.RtsCommander || !match.Ready) return false;
+            match.RequestBudgetReset();
+            return PrepareMatch();
+        }
+
+        private bool PrepareMatch()
+        {
+            bool servicesReady = HorusPermissions.InMission() && MissionManager.IsRunning &&
+                                 Spawner.i != null && Encyclopedia.i != null;
+            factionNames.Clear();
             var factions = FactionRegistry.factions;
-            if (factions == null) return;
-            // A budget reset does not remove living units from the match or its cap.
-            var previous = new Dictionary<int, FactionEconomyState>(factionStates);
-            factionStates.Clear();
-
-            for (int i = 0; i < factions.Count; i++)
+            if (servicesReady && factions != null)
             {
-                string fname = factions[i].factionName ?? $"Faction{i}";
-                var budgetEntry = budgetStore.FindBudget(fname);
-
-                var state = new FactionEconomyState
-                {
-                    FactionName = fname,
-                    Budget = budgetEntry?.startingBudget ?? 5000f,
-                    IncomePerTick = budgetEntry?.incomePerTick ?? 50f,
-                    UnitCap = budgetEntry?.unitCap ?? 30,
-                    ActiveUnitCount = 0
-                };
-                if (previous.TryGetValue(i, out var old) && old.FactionName == fname)
-                {
-                    state.TrackedUnits.AddRange(old.TrackedUnits);
-                    state.CleanDeadUnits();
-                }
-                factionStates[i] = state;
-                HorusLog.Info("Economy", $"[RTS Economy] Init faction '{fname}': budget={state.Budget}, income={state.IncomePerTick}/tick, cap={state.UnitCap}");
+                // A missing HQ blocks only the affected factories, never the economy.
+                foreach (var faction in factions)
+                    factionNames.Add(faction == null ? null : faction.factionName);
             }
 
-            lastIncomeTickTime = Time.time;
-            matchInitialized = true;
-            RtsFactoryManager.Instance?.InitializeMatchFactories();
+            if (!match.TryPrepare(servicesReady, factionNames, out bool startFactories, out bool resetClock))
+                return false;
+
+            if (resetClock) lastIncomeTickTime = Time.time;
+            if (startFactories) RtsFactoryManager.Instance?.InitializeMatchFactories();
+            return true;
         }
 
         /// <summary>
@@ -133,7 +149,7 @@ namespace HorusMod.Economy
         public void PauseForSandbox()
         {
             CurrentMode = HorusMode.Sandbox;
-            matchInitialized = false;
+            match.RequestBudgetReset();
             DisarmDeployment();
         }
 
@@ -142,8 +158,8 @@ namespace HorusMod.Economy
         /// </summary>
         public void ResetMatch()
         {
-            factionStates.Clear();
-            matchInitialized = false;
+            match.EndMission();
+            factionNames.Clear();
             DisarmDeployment();
             RtsFactoryManager.Instance?.ResetMatchFactories();
         }
@@ -161,19 +177,13 @@ namespace HorusMod.Economy
 
         public void Tick()
         {
-            if (CurrentMode != HorusMode.RtsCommander) return;
-
-            // If we are not in a mission, reset match economy and return
-            if (!HorusPermissions.InMission())
+            // A scene transition can finish before the player opens the overlay.
+            if (!MissionManager.IsRunning)
             {
-                if (matchInitialized) ResetMatch();
+                if (match.Started) ResetMatch();
                 return;
             }
-
-            if (!matchInitialized)
-            {
-                InitializeMatch();
-            }
+            if (CurrentMode != HorusMode.RtsCommander || !PrepareMatch()) return;
 
             // Income ticks
             bool incomeEnabled = HorusPlugin.EnableRtsIncome != null && HorusPlugin.EnableRtsIncome.Value;
@@ -183,9 +193,9 @@ namespace HorusMod.Economy
             if (incomeEnabled && Time.time - lastIncomeTickTime >= tickInterval)
             {
                 lastIncomeTickTime = Time.time;
-                foreach (var kvp in factionStates)
+                foreach (var state in match.States)
                 {
-                    kvp.Value.Budget += kvp.Value.IncomePerTick;
+                    state.Budget += state.IncomePerTick;
                 }
             }
 
@@ -193,9 +203,9 @@ namespace HorusMod.Economy
             bool capsEnabled = HorusPlugin.EnableRtsUnitCap != null && HorusPlugin.EnableRtsUnitCap.Value;
             if (capsEnabled && Time.frameCount % 120 == 0)
             {
-                foreach (var kvp in factionStates)
+                foreach (var state in match.States)
                 {
-                    kvp.Value.CleanDeadUnits();
+                    state.CleanDeadUnits();
                 }
             }
 
@@ -277,8 +287,8 @@ namespace HorusMod.Economy
 
         public FactionEconomyState GetFactionState(int factionIndex)
         {
-            factionStates.TryGetValue(factionIndex, out var state);
-            return state;
+            if (!match.Ready || factionIndex < 0 || factionIndex >= match.States.Count) return null;
+            return match.States[factionIndex];
         }
 
         public float GetBudget(int factionIndex)

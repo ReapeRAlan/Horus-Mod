@@ -85,6 +85,7 @@ internal static class Program
         FactoryProductionTests.Run(Check);
         RtsPersistenceTests.Run(Check);
         RtsBudgetPersistenceTests.Run(Check);
+        RtsMatchLifecycleTests.Run(Check);
         CustomGroupPathTests.Run(Check);
         CatalogFavoriteTests.Run(Check);
         TextInputTests.Run(Check, ReadRepoFile);

@@ -4,6 +4,7 @@
 
 ### 1.4.4 — Starter for Nuclear Option 0.35
 
+- Restore RTS balances after an in-process mission restart. Wait for a usable faction list, fund late factions once and avoid replaying factory initialization. A missing HQ pauses the affected factories without blocking other factions or budgets.
 - Update placement, aircraft mounts, ordnance and targeting calls for the 0.35 game assemblies. Ignore cargo stations when evaluating weapons.
 - Fix favorite star hit areas, text input reaching the camera, and Ctrl+A / Ctrl+D lateral drift. Improve the Debug self-test contrast.
 - Check terrain clearance and sightline when focusing a selection or a generated factory building. Manual flight can still pass through hills.
