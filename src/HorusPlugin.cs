@@ -15,7 +15,7 @@ namespace HorusMod
     {
         public const string PluginGuid = "com.reaperalan.horusmod";
         public const string PluginName = "Horus Mod Starter";
-        public const string PluginVersion = "1.4.3";
+        public const string PluginVersion = "1.4.3.1";
 
         public static new ManualLogSource Logger { get; private set; }
         public static ConfigEntry<KeyCode> HotkeyToggleMode { get; private set; }
@@ -342,7 +342,7 @@ namespace HorusMod
 
             missile.UpdateRadarAlt();
             if (missile.timeSinceSpawn > 10f && (missile.LosingGround() || missile.MissedTarget() || missile.speed < 100f))
-                missile.Detonate(missile.rb.velocity, hitArmor: false, hitTerrain: false);
+                missile.Detonate(missile.rb.linearVelocity, hitArmor: false, hitTerrain: false);
             if (!missile.IsTangible() && missile.timeSinceSpawn > 2f)
                 missile.SetTangible(true);
             return false;

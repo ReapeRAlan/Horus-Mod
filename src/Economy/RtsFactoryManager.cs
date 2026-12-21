@@ -821,7 +821,7 @@ namespace HorusMod.Economy
                     {
                         if (spawned is GroundVehicle vehicle)
                         {
-                            vehicle.SetHoldPosition(true);
+                            vehicle.SetHoldPosition(true, playerOrder: false);
                         }
                     }
                 }
@@ -1007,7 +1007,7 @@ namespace HorusMod.Economy
             {
                 rb.MovePosition(finalPos);
                 rb.MoveRotation(spawnRot);
-                rb.velocity = Vector3.zero;
+                rb.linearVelocity = Vector3.zero;
                 rb.angularVelocity = Vector3.zero;
             }
         }

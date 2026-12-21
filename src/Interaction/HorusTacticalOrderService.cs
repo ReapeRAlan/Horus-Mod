@@ -298,7 +298,7 @@ namespace HorusMod.Interaction
             for (int i = 0; i < order.Unit.weaponStations.Count; i++)
             {
                 WeaponStation station = order.Unit.weaponStations[i];
-                if (station == null || station.WeaponInfo == null || station.Ammo <= 0) continue;
+                if (station == null || station.Cargo || station.WeaponInfo == null || station.Ammo <= 0) continue;
                 if (station.Weapons != null)
                     for (int weaponIndex = 0; weaponIndex < station.Weapons.Count; weaponIndex++)
                         station.Weapons[weaponIndex]?.SetTarget(order.Target);
@@ -393,9 +393,9 @@ namespace HorusMod.Interaction
             for (int i = 0; i < unit.weaponStations.Count; i++)
             {
                 WeaponStation station = unit.weaponStations[i];
-                if (station == null || station.WeaponInfo == null || station.Ammo <= 0) continue;
+                if (station == null || station.Cargo || station.WeaponInfo == null || station.Ammo <= 0) continue;
                 if (requireRange && distance > station.WeaponInfo.targetRequirements.maxRange * 1.2f) continue;
-                if (CombatAI.AnalyzeTarget(station, unit, tracking, 0f, distance, 100f).opportunity > 0f) return true;
+                if (CombatAI.AnalyzeTarget(station, unit, tracking, out _, 0f, distance, 100f).opportunity > 0f) return true;
             }
             return false;
         }
@@ -410,14 +410,16 @@ namespace HorusMod.Interaction
             TrackingInfo tracking = target != null && searcher.NetworkHQ != null ? searcher.NetworkHQ.GetTrackingData(target.persistentID) : null;
             WeaponStation bestStation = null;
             float bestOpportunity = 0f;
+            bool waitingForAlliedAttacks = false;
             if (tracking != null && stations != null && searcher.NetworkHQ.IsTargetPositionAccurate(target, 1000f))
             {
                 float distance = FastMath.Distance(searcher.GlobalPosition(), tracking.GetPosition());
                 for (int i = 0; i < stations.Count; i++)
                 {
                     WeaponStation station = stations[i];
-                    if (station == null || station.WeaponInfo == null || station.Ammo <= 0) continue;
-                    float opportunity = CombatAI.AnalyzeTarget(station, searcher, tracking, 0f, distance, 100f).opportunity;
+                    if (station == null || station.Cargo || station.WeaponInfo == null || station.Ammo <= 0) continue;
+                    float opportunity = CombatAI.AnalyzeTarget(station, searcher, tracking,
+                        out waitingForAlliedAttacks, 0f, distance, 100f).opportunity;
                     if (opportunity > bestOpportunity)
                     {
                         bestOpportunity = opportunity;
@@ -425,7 +427,8 @@ namespace HorusMod.Interaction
                     }
                 }
             }
-            result = new CombatAI.TargetSearchResults(bestStation != null ? target : null, bestStation, bestOpportunity, result.outOfAmmo);
+            result = new CombatAI.TargetSearchResults(bestStation != null ? target : null, bestStation,
+                bestOpportunity, result.outOfAmmo, waitingForAlliedAttacks);
             return true;
         }
 

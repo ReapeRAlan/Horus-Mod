@@ -1715,7 +1715,7 @@ namespace HorusMod.Core
             if (unit == null) return Vector3.zero;
             Rigidbody body = unit.GetComponent<Rigidbody>();
             if (body == null) body = unit.GetComponentInChildren<Rigidbody>();
-            return body != null ? body.velocity : Vector3.zero;
+            return body != null ? body.linearVelocity : Vector3.zero;
         }
 
         private static float GetTargetClearance(Unit target)
@@ -2443,7 +2443,7 @@ namespace HorusMod.Core
                         {
                             if (spawned is GroundVehicle vehicle)
                             {
-                                vehicle.SetHoldPosition(true);
+                                vehicle.SetHoldPosition(true, playerOrder: false);
                             }
                         }
                     }
@@ -3039,7 +3039,7 @@ namespace HorusMod.Core
                     {
                         if (spawned is GroundVehicle vehicle)
                         {
-                            vehicle.SetHoldPosition(true);
+                            vehicle.SetHoldPosition(true, playerOrder: false);
                         }
                     }
                     // Same diagnostic for every definition type that hit the Rigidbody-desync
@@ -3183,7 +3183,7 @@ namespace HorusMod.Core
                 {
                     rb.MovePosition(correctedPos);
                     rb.MoveRotation(rot);
-                    rb.velocity = Vector3.zero;
+                    rb.linearVelocity = Vector3.zero;
                     rb.angularVelocity = Vector3.zero;
                     rb.ResetCenterOfMass();
                     rb.ResetInertiaTensor();
@@ -3239,7 +3239,7 @@ namespace HorusMod.Core
 
                 if (rb != null)
                 {
-                    rb.velocity = Vector3.zero;
+                    rb.linearVelocity = Vector3.zero;
                     rb.angularVelocity = Vector3.zero;
                     rb.MovePosition(correctedPos);
                     rb.MoveRotation(targetRot);

@@ -306,7 +306,6 @@ namespace HorusMod.Spawning
                     float elevation = Mathf.Clamp(request.MissileLaunchElevation, -89f, 89f);
                     Quaternion launchRotation = request.Rotation * Quaternion.Euler(-elevation, 0f, 0f);
                     float speed = Mathf.Max(0f, request.MissileLaunchSpeed);
-                    Vector3 velocity = launchRotation * Vector3.forward * speed;
                     HorusLog.Info("Spawn", $"Launching '{missileDefinition.jsonKey}': speed={speed:F0}, elevation={elevation:F0}, hq={(request.HQ != null ? request.HQ.name : "null")}, target={(string.IsNullOrEmpty(request.TargetUnitName) ? "none" : request.TargetUnitName)}.");
                     spawned = Spawner.i.SpawnSavedMissile(
                         missileDefinition.unitPrefab,
@@ -315,7 +314,7 @@ namespace HorusMod.Spawning
                         request.HQ,
                         request.TargetUnitName ?? "",
                         "",
-                        velocity,
+                        speed,
                         uniqueName);
                     HorusLog.Info("Spawn", spawned != null
                         ? $"'{missileDefinition.jsonKey}' spawned OK as '{uniqueName}'."
@@ -414,18 +413,15 @@ namespace HorusMod.Spawning
                 LoadoutApplyResult resolved;
                 if (prepared.Loadout != null)
                 {
-                    if (prepared.Loadout.weapons == null || prepared.Loadout.weapons.Count != hardpointCount)
+                    if (prepared.Loadout.mounts.Count != hardpointCount)
                     {
-                        error = $"Supplied loadout has {prepared.Loadout.weapons?.Count ?? 0} hardpoints; aircraft requires {hardpointCount}.";
+                        error = $"Supplied loadout has {prepared.Loadout.mounts.Count} hardpoints; aircraft requires {hardpointCount}.";
                         return false;
                     }
 
                     var mountKeys = new string[hardpointCount];
                     for (int i = 0; i < hardpointCount; i++)
-                    {
-                        WeaponMount mount = prepared.Loadout.weapons[i];
-                        mountKeys[i] = mount != null ? mount.jsonKey ?? "" : "";
-                    }
+                        mountKeys[i] = HorusLoadoutService.MountKey(prepared.Loadout.mounts[i]);
                     var draft = new LoadoutDraft(
                         effectiveDefinition.jsonKey,
                         LoadoutSourceKind.CopyCurrentAircraft,
@@ -483,12 +479,11 @@ namespace HorusMod.Spawning
                 // mount rules to consult, so publish an explicitly unarmed loadout
                 // whose shape still matches the prefab's hardpoint topology.
                 var empty = new Loadout();
-                for (int i = 0; i < hardpointCount; i++) empty.weapons.Add(null);
+                for (int i = 0; i < hardpointCount; i++) empty.mounts.Add(Loadout.Mount.Empty);
                 prepared.Loadout = empty;
             }
 
-            if (prepared.Loadout == null || prepared.Loadout.weapons == null ||
-                prepared.Loadout.weapons.Count != hardpointCount)
+            if (prepared.Loadout == null || prepared.Loadout.mounts.Count != hardpointCount)
             {
                 error = $"Resolved loadout is not dimensioned for all {hardpointCount} hardpoints.";
                 return false;

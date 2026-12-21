@@ -17,12 +17,12 @@ namespace HorusMod.Loadouts
 
         public static Loadout CloneLoadout(Loadout source)
         {
-            if (source == null) return null;
+            return source?.Clone();
+        }
 
-            var clone = new Loadout();
-            if (source.weapons != null)
-                clone.weapons.AddRange(source.weapons);
-            return clone;
+        internal static string MountKey(Loadout.Mount mount)
+        {
+            return mount.WeaponMount != null ? mount.WeaponMount.jsonKey ?? "" : "";
         }
 
         public static LoadoutDraft CreateDefaultDraft(AircraftDefinition definition)
@@ -30,15 +30,7 @@ namespace HorusMod.Loadouts
             if (definition == null) return null;
 
             AircraftParameters parameters = definition.aircraftParameters;
-            Loadout source = null;
-            if (parameters?.loadouts != null)
-            {
-                if (parameters.loadouts.Count > 1)
-                    source = parameters.loadouts[1];
-                else if (parameters.loadouts.Count == 1)
-                    source = parameters.loadouts[0];
-            }
-
+            Loadout source = parameters?.DefaultPlayerLoadout;
             if (source == null && parameters?.StandardLoadouts != null)
             {
                 for (int i = 0; i < parameters.StandardLoadouts.Length; i++)
@@ -480,7 +472,7 @@ namespace HorusMod.Loadouts
                 aircraft.Networkloadout = applied;
                 HorusLog.Verbose(
                     Subsystem,
-                    $"Applied {applied.weapons.Count}-hardpoint loadout to '{aircraft.unitName}'.");
+                    $"Applied {applied.mounts.Count}-hardpoint loadout to '{aircraft.unitName}'.");
                 return new LoadoutApplyResult(
                     LoadoutApplyStatus.Success,
                     "Loadout applied.",
@@ -553,7 +545,8 @@ namespace HorusMod.Loadouts
                 HardpointSet set = sets[i];
                 string key = NormalizeKey(draft.WeaponMountJsonKeys[i]);
                 WeaponMount mount = ResolveMount(set, key, draft.Source, i, issues);
-                resolved.weapons.Add(mount);
+                // Drafts carry weapon keys only. A cargo mount starts with an empty manifest.
+                resolved.mounts.Add(Loadout.Mount.FromWeaponMountSafe(mount));
 
                 if (mount == null) continue;
                 if (!WeaponChecker.MountAllowedHQ(mount, hq))
@@ -674,13 +667,13 @@ namespace HorusMod.Loadouts
         {
             for (int i = 0; i < sets.Length; i++)
             {
-                if (loadout.weapons[i] == null) continue;
+                if (loadout.mounts[i].WeaponMount == null) continue;
                 List<byte> precluding = sets[i]?.precludingHardpointSets;
                 if (precluding == null) continue;
                 for (int j = 0; j < precluding.Count; j++)
                 {
                     int blockedIndex = precluding[j];
-                    if (blockedIndex >= 0 && blockedIndex < loadout.weapons.Count && loadout.weapons[blockedIndex] != null)
+                    if (blockedIndex >= 0 && blockedIndex < loadout.mounts.Count && loadout.mounts[blockedIndex].WeaponMount != null)
                     {
                         issues.Add(Error(
                             i,
@@ -702,8 +695,8 @@ namespace HorusMod.Loadouts
             for (int i = 1; i < sets.Length; i++)
             {
                 if (sets[i] == null || !sets[i].SymmetryWithPrev) continue;
-                string current = loadout.weapons[i]?.jsonKey ?? "";
-                string previous = loadout.weapons[i - 1]?.jsonKey ?? "";
+                string current = MountKey(loadout.mounts[i]);
+                string previous = MountKey(loadout.mounts[i - 1]);
                 if (!string.Equals(current, previous, StringComparison.OrdinalIgnoreCase))
                 {
                     issues.Add(Error(
@@ -767,10 +760,10 @@ namespace HorusMod.Loadouts
             string name)
         {
             var keys = new List<string>();
-            if (loadout?.weapons != null)
+            if (loadout != null)
             {
-                for (int i = 0; i < loadout.weapons.Count; i++)
-                    keys.Add(loadout.weapons[i] != null ? loadout.weapons[i].jsonKey ?? "" : "");
+                for (int i = 0; i < loadout.mounts.Count; i++)
+                    keys.Add(MountKey(loadout.mounts[i]));
             }
             else
             {

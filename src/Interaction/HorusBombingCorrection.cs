@@ -76,8 +76,8 @@ namespace HorusMod.Interaction
             if (target == null || target.disabled) return true;
 
             float launchDelay = GetLaunchDelay(station);
-            Vector3 aircraftVelocity = aircraft.rb.velocity;
-            Vector3 targetVelocity = target.rb != null ? target.rb.velocity : Vector3.zero;
+            Vector3 aircraftVelocity = aircraft.rb.linearVelocity;
+            Vector3 targetVelocity = target.rb != null ? target.rb.linearVelocity : Vector3.zero;
             Vector3 releaseVelocity = aircraftVelocity + aircraft.transform.forward * info.muzzleVelocity;
             float height = aircraft.transform.position.y - (target.transform.position.y + info.airburstHeight);
             float fallTime = Kinematics.FallTime(height, releaseVelocity.y);

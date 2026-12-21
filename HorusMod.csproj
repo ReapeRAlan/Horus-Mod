@@ -1,12 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>netstandard2.1</TargetFramework>
+    <TargetFramework>net472</TargetFramework>
     <ImplicitUsings>disable</ImplicitUsings>
     <Nullable>disable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <LangVersion>latest</LangVersion>
     <AssemblyName>HorusMod</AssemblyName>
+    <Version>1.4.3.1</Version>
+    <InformationalVersion>1.4.3+no035</InformationalVersion>
   </PropertyGroup>
 
   <ItemGroup>
@@ -66,7 +68,7 @@
     </Reference>
   </ItemGroup>
 
-  <Target Name="PostBuild" AfterTargets="PostBuildEvent">
+  <Target Name="PostBuild" AfterTargets="PostBuildEvent" Condition="'$(SkipPluginCopy)' != 'true'">
     <Exec Command="if not exist &quot;$(ProjectDir)..\BepInEx\plugins\HorusMod&quot; mkdir &quot;$(ProjectDir)..\BepInEx\plugins\HorusMod&quot;&#xD;&#xA;if exist &quot;$(ProjectDir)..\BepInEx\plugins\HorusMod\$(TargetFileName).old&quot; del /F /Q &quot;$(ProjectDir)..\BepInEx\plugins\HorusMod\$(TargetFileName).old&quot;&#xD;&#xA;if exist &quot;$(ProjectDir)..\BepInEx\plugins\HorusMod\$(TargetFileName)&quot; move /Y &quot;$(ProjectDir)..\BepInEx\plugins\HorusMod\$(TargetFileName)&quot; &quot;$(ProjectDir)..\BepInEx\plugins\HorusMod\$(TargetFileName).old&quot;&#xD;&#xA;copy /Y &quot;$(TargetPath)&quot; &quot;$(ProjectDir)..\BepInEx\plugins\HorusMod\$(TargetFileName)&quot;" />
   </Target>
 

@@ -3,7 +3,11 @@
 A Game Master/Free Camera utility mod for Nuclear Option (formerly known as Zeus Mod). Horus allows the host or local player to spawn aircraft, vehicles, ships, and buildings in real time.
 
 > [!NOTE]
-> The v1.4.3 capabilities documented below are published as of this release. Lookup-only content, live ordnance, mod-provided definitions, naval resupply, and corrected AI bombing remain experimental until they pass further in-game validation.
+> **Local compatibility build for Nuclear Option 0.35** (`1.4.3.1` based on v1.4.3). The original v1.4.3 binary cannot place units on Steam build 27525286. Back up your plugins and configuration first. Install only one Horus build. Keep older copies outside the plugin search path.
+
+Build with the .NET 8 SDK and BepInEx 5 installed in the game directory. Set `$game` to that directory. Run `dotnet build HorusMod.csproj -c Release "-p:NuclearOptionDir=$game" -p:SkipPluginCopy=true` to build without installing. The project now targets .NET Framework 4.7.2 to match the Unity 6 game references used by the RC.
+
+Run `./tests/VerifyGameBindings.ps1 -GameDir $game -Plugin ./bin/Release/net472/HorusMod.dll` after a game update to check binary compatibility without starting the game. The 0.35 port uses native aircraft mounts. Horus presets store mount keys only and do not carry cargo inventories.
 
 ## Features
 - Toggle Horus Mode (Free Camera + UI) with **F9**.
