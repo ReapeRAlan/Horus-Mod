@@ -7,8 +7,8 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <LangVersion>latest</LangVersion>
     <AssemblyName>HorusMod</AssemblyName>
-    <Version>1.4.3.1</Version>
-    <InformationalVersion>1.4.3.1+retest.2</InformationalVersion>
+    <Version>1.4.4</Version>
+    <InformationalVersion>1.4.4+local.1</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
   </PropertyGroup>

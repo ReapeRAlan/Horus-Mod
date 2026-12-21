@@ -15,7 +15,7 @@ namespace HorusMod
     {
         public const string PluginGuid = "com.reaperalan.horusmod";
         public const string PluginName = "Horus Mod Starter";
-        public const string PluginVersion = "1.4.3.1";
+        public const string PluginVersion = "1.4.4";
 
         public static new ManualLogSource Logger { get; private set; }
         public static ConfigEntry<KeyCode> HotkeyToggleMode { get; private set; }
@@ -61,7 +61,7 @@ namespace HorusMod
         private void Awake()
         {
             Logger = base.Logger;
-            HorusLog.Info("Bootstrap", $"[Horus:Bootstrap] Horus Mod v{PluginVersion} (retest.2) loaded at {DateTime.Now:O}");
+            HorusLog.Info("Bootstrap", $"[Horus:Bootstrap] Horus Mod v{PluginVersion} (local.1) loaded at {DateTime.Now:O}");
             try
             {
                 var assemblyPath = typeof(HorusPlugin).Assembly.Location;

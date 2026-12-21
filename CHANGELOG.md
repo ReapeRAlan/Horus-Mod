@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### 1.4.4 local.1
+
+- Ctrl+A and Ctrl+D capture their respective movement keys through key release. The camera ignores residual lateral smoothing from the shortcut while retaining other movement.
+- Add regression checks for key release order, editing focus, selection, duplication and normal camera control. Coverage includes offline host placement only. Remote clients and dedicated servers remain untested.
+
 ### Local 1.4.3.1 (retest.2)
 
 - Check terrain clearance and sightline when focusing a selection or a generated factory building. Keep the next camera rotation in sync.

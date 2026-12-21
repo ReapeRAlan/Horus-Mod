@@ -710,19 +710,21 @@ namespace HorusMod.Core
             {
                 Transform camT = CameraStateManager.i.transform;
                 Vector3 dir = Vector3.zero;
+                var keys = inputRouter.CameraKeys;
                 
                 if (GameManager.playerInput != null)
                 {
                     float fwd = GameManager.playerInput.GetAxis("Move Longitudinal");
                     float right = GameManager.playerInput.GetAxis("Move Lateral");
                     float up = GameManager.playerInput.GetAxis("Move Vertical");
+                    float rawRight = keys.NeedsRawAxis ? GameManager.playerInput.GetAxisRaw("Move Lateral") : 0f;
+                    right = keys.FilterAxis(right, rawRight);
                     
                     if (fwd == 0f && right == 0f && up == 0f)
                     {
                         if (Input.GetKey(KeyCode.W)) fwd = 1f;
                         if (Input.GetKey(KeyCode.S)) fwd = -1f;
-                        if (Input.GetKey(KeyCode.A)) right = -1f;
-                        if (Input.GetKey(KeyCode.D)) right = 1f;
+                        right = keys.KeyboardLateral;
                         if (Input.GetKey(KeyCode.E)) up = 1f;
                         if (Input.GetKey(KeyCode.Q)) up = -1f;
                     }
@@ -733,8 +735,7 @@ namespace HorusMod.Core
                 {
                     if (Input.GetKey(KeyCode.W)) dir += camT.forward;
                     if (Input.GetKey(KeyCode.S)) dir -= camT.forward;
-                    if (Input.GetKey(KeyCode.A)) dir -= camT.right;
-                    if (Input.GetKey(KeyCode.D)) dir += camT.right;
+                    dir += camT.right * keys.KeyboardLateral;
                     if (Input.GetKey(KeyCode.E)) dir += camT.up;
                     if (Input.GetKey(KeyCode.Q)) dir -= camT.up;
                 }

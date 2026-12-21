@@ -87,6 +87,7 @@ internal static class Program
         CatalogFavoriteTests.Run(Check);
         TextInputTests.Run(Check, ReadRepoFile);
         FocusViewTests.Run(Check);
+        CameraShortcutTests.Run(Check);
         Console.WriteLine($"Horus logic tests passed: {passed}");
     }
 

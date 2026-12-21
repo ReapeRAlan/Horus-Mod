@@ -3,9 +3,9 @@
 A Game Master/Free Camera utility mod for Nuclear Option (formerly known as Zeus Mod). Horus allows the host or local player to spawn aircraft, vehicles, ships, and buildings in real time.
 
 > [!NOTE]
-> **Local compatibility build for Nuclear Option 0.35** (`1.4.3.1` based on v1.4.3). The original v1.4.3 binary cannot place units on Steam build 27525286. Back up your plugins and configuration first. Install only one Horus build. Keep older copies outside the plugin search path.
+> **Local 1.4.4 candidate for Nuclear Option 0.35** on the v1.4.3 line. The original v1.4.3 binary cannot place units on Steam build 27525286. Back up your plugins and configuration first. Install only one Horus build. Keep older copies outside the plugin search path.
 
-The local test build logs **1.4.3.1 (retest.2)**. See the [Focus and factory restart checks](docs/validation-1.4.3.1-retest2.md) and [previous results](docs/validation-1.4.3.1-retest.md). Use `dotnet run --project tests/HorusLogicTests/HorusLogicTests.csproj -c Release` for the offline regression suite.
+The startup marker is **Horus Mod v1.4.4 (local.1)**. See [input checks and coverage limits](docs/validation-1.4.4.md). Use `dotnet run --project tests/HorusLogicTests/HorusLogicTests.csproj -c Release` for the offline regression suite.
 
 Build with the .NET 8 SDK and BepInEx 5 installed in the game directory. Set `$game` to that directory. Run `dotnet build HorusMod.csproj -c Release "-p:NuclearOptionDir=$game" -p:SkipPluginCopy=true` to build without installing. The project now targets .NET Framework 4.7.2 to match the Unity 6 game references used by the RC.
 
@@ -49,13 +49,9 @@ Run `./tests/VerifyGameBindings.ps1 -GameDir $game -Plugin ./bin/Release/net472/
 - **Camera/Control Restore**: saves and restores aircraft control, camera, cursor lock, and cursor visibility states. Focus loss and scene changes release Horus pointer capture safely.
 
 ## Installation
-> [!IMPORTANT]
-> If you are updating from an older version, please **DELETE `NuclearOptionZeusMod.dll`** from your plugins folder first to prevent conflicts.
-
-1. Install [BepInEx 5](https://github.com/BepInEx/BepInEx) for Nuclear Option.
-2. Download the latest release `.zip` from the GitHub Releases page.
-3. Extract the contents into your `Nuclear Option/` directory. The structure should be:
-   `Nuclear Option/BepInEx/plugins/HorusMod/HorusMod.dll`
+1. Close Nuclear Option and back up the existing plugins and configuration outside the game folder.
+2. Use [BepInEx 5](https://github.com/BepInEx/BepInEx) for Windows x64. Keep one Horus DLL. Move previous Horus or Zeus versions outside the entire plugin tree.
+3. Extract the `BepInEx` folder from `Horus-1.4.4-local.1.zip` into the game folder. Check `BepInEx/plugins/HorusMod/HorusMod.dll` against its adjacent `SHA256SUMS.txt`. This candidate is for local review.
 
 ## Controls
 - **F9** (configurable): Toggle Horus Mode
@@ -74,7 +70,8 @@ Run `./tests/VerifyGameBindings.ps1 -GameDir $game -Plugin ./bin/Release/net472/
 - **Manage > Tactical Orders**: Open the same visual menu or issue Hold, Clear Orders, Weapons Free, and Hold Fire directly
 - **Group target orders**: After selecting several units, choose Move, Attack-Move, Patrol, Attack Target, or Guard/Escort from the unit menu or **Manage > Tactical Orders**, then LMB one destination/target to command the entire selection; RMB or Esc cancels.
 - **F / H / Delete / Esc**: Focus / hold / delete / cancel
-- **Ctrl+D / Ctrl+A / Ctrl+Z / Ctrl+Y**: Duplicate / select all Horus units / undo / redo
+- **Ctrl+A** selects all Horus units. **Ctrl+D** duplicates the selection. Hold either Ctrl key before pressing the letter. Each shortcut takes the letter until you release it. Press A or D again to strafe. W and S remain available while using either command.
+- **Ctrl+Z / Ctrl+Y** undo and redo actions. While a Horus text field has focus, editing takes priority over unit commands and camera movement.
 - **Ctrl+1–9 / 1–9**: Assign / recall control groups
 - **W/A/S/D/Q/E**: Move Camera
 - **Left Shift**: Boost Camera Speed
@@ -216,7 +213,7 @@ If you do have Horus installed, the UI shows your current mode:
 - **Multiplayer Host** — full access.
 - **Client (View Only)** — spawning, deleting, and budget adjustments are blocked by default.
 
-Dedicated/headless command transport is intentionally out of scope for v1.4.3. Horus currently supports single player and local-host authority only; installing the current DLL on a dedicated server does not provide a remote Game Master interface. The planned server design uses a headless-safe runtime, authenticated SteamID allowlist, versioned Mirage messages, rate limits, deduplication, server-side validation, and audit logs. Nuclear Option's loopback server-command TCP endpoint will not be reused as an unauthenticated gameplay-control channel. See [ROADMAP.md](ROADMAP.md) for the staged design.
+This candidate was checked in single player and in local host mode with no listening network socket. Remote clients, replication and dedicated servers remain untested. Horus Starter has no remote Game Master interface.
 
 ### Focus
 
@@ -237,7 +234,7 @@ Select a unit and use **Manage → Focus** or **F**. Horus keeps the current hea
 - **"My aircraft has no standard loadouts"**: Try **Custom Hardpoints**. Some aircraft, especially mod aircraft, expose compatible hardpoint sets but no `StandardLoadouts`; others have fixed or incomplete weapon data and cannot be edited safely.
 - **"A mod aircraft or `???` is missing"**: Click **Refresh Catalog**. If it appears only as `Lookup Only`, spawning requires **Force incompatible content** and its per-session warning; this does not guarantee multiplayer compatibility.
 - **"The naval supply object does not rearm my ship"**: Check `Can resupply ships`. `unknown` means the prefab has not been functionally verified, while `no` means no naval `Rearmer` capability was detected. Storage or decorative containers do not automatically supply ammunition.
-- **"Can Horus control a dedicated server?"**: Not yet. v1.4.3 has no supported headless admin transport; use Horus only in single player or as the local multiplayer host.
+- **"Can Horus control a dedicated server?"**: No. Use Horus Starter in single player or as the local host.
 
 ## Compatibility
 This local test package has a relative artifact path and automatic updates disabled. Extract the plugin manually with the game closed. The package has not been tested through NOMM/NOMNOM. Remote clients, dedicated servers, other maps and all factory or unit variants have not been fully tested.

@@ -19,6 +19,7 @@ namespace HorusMod.Interaction
         private readonly HorusSelection selection;
         private readonly HorusOrders orders;
         private readonly HorusOverlay overlay;
+        internal readonly CameraShortcutInput CameraKeys = new CameraShortcutInput();
 
         private Vector2 rmbDownPos;
         private float rmbDownTime;
@@ -177,6 +178,7 @@ namespace HorusMod.Interaction
 
         public void Deactivate()
         {
+            CameraKeys.Reset();
             CancelPointerCapture();
             lmbTracking = false;
             MarqueeActive = false;
@@ -625,6 +627,8 @@ namespace HorusMod.Interaction
         {
             bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
             bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+            CameraKeys.Update(ctrl, Input.GetKeyDown(KeyCode.A), Input.GetKeyDown(KeyCode.D),
+                Input.GetKey(KeyCode.A), Input.GetKey(KeyCode.D));
 
             if (HorusPlugin.HotkeyDeselectUnit != null && Input.GetKeyDown(HorusPlugin.HotkeyDeselectUnit.Value))
             {
@@ -641,8 +645,8 @@ namespace HorusMod.Interaction
             if (Input.GetKeyDown(KeyCode.Delete)) owner.DeleteSelection();
             if (Input.GetKeyDown(KeyCode.F)) owner.FocusSelection();
             if (Input.GetKeyDown(KeyCode.H)) orders.SetHold(selection.Units, true);
-            if (ctrl && Input.GetKeyDown(KeyCode.D)) owner.DuplicateSelection();
-            if (ctrl && Input.GetKeyDown(KeyCode.A)) selection.SelectAll(owner.HorusSpawnedUnits);
+            if (CameraKeys.Duplicate) owner.DuplicateSelection();
+            if (CameraKeys.SelectAll) selection.SelectAll(owner.HorusSpawnedUnits);
             if (ctrl && Input.GetKeyDown(KeyCode.Z)) HorusUndo.Undo();
             if (ctrl && Input.GetKeyDown(KeyCode.Y)) HorusUndo.Redo();
             if (Input.GetKeyDown(KeyCode.R) && Tool == HorusTool.Place) owner.ResetPlacementYaw();

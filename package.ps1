@@ -9,8 +9,9 @@ $metadata = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
 $artifact = $metadata.artifacts[0]
 $name = 'Horus-' + $build.Replace('+','-') + '.zip'
 if ($metadata.autoUpdateArtifacts -or $metadata.artifacts.Count -ne 1 -or
-    $artifact.version -ne $dll.VersionInfo.FileVersion -or $artifact.artifactUrl -cne "./$name" -or
-    $name -notmatch '^Horus-[0-9.]+-retest\.[0-9]+\.zip$') {
+    $artifact.version -ne $build.Split('+')[0] -or $dll.VersionInfo.FileVersion -ne "$($artifact.version).0" -or
+    $artifact.artifactUrl -cne "./$name" -or
+    $name -cnotmatch '^Horus-[0-9]+\.[0-9]+\.[0-9]+-local\.[0-9]+\.zip$') {
     throw 'Build and local package manifest disagree. Check the Release DLL and nomnom_manifest.json.'
 }
 $dir = [IO.Directory]::CreateDirectory($Destination).FullName
@@ -25,7 +26,7 @@ try {
         $writer = [IO.StreamWriter]::new($zip.CreateEntry($plugin + 'SHA256SUMS.txt').Open(), [Text.Encoding]::ASCII)
         try { $writer.WriteLine("$hash  HorusMod.dll") } finally { $writer.Dispose() }
         foreach ($relative in 'README.md','LICENSE','CHANGELOG.md','nomnom_manifest.json',
-                 'docs/validation-1.4.3.1-retest.md','docs/validation-1.4.3.1-retest2.md') {
+                 'docs/validation-1.4.4.md') {
             [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Join-Path $PSScriptRoot $relative), $relative)
         }
     } finally { $zip.Dispose() }
