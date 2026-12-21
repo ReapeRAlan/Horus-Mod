@@ -2,16 +2,14 @@
 
 ## [Unreleased]
 
-### 1.4.4 local.1
+### 1.4.4 — Starter for Nuclear Option 0.35
 
-- Ctrl+A and Ctrl+D capture their respective movement keys through key release. The camera ignores residual lateral smoothing from the shortcut while retaining other movement.
-- Add regression checks for key release order, editing focus, selection, duplication and normal camera control. Coverage includes offline host placement only. Remote clients and dedicated servers remain untested.
-
-### Local 1.4.3.1 (retest.2)
-
-- Check terrain clearance and sightline when focusing a selection or a generated factory building. Keep the next camera rotation in sync.
-- Identify generated and attached anchors separately, explain restart behavior and preserve the saved building choice and global site.
-- Clarify the default RTS group restriction. Package a local manifest and checksums without publishing an update.
+- Update placement, aircraft mounts, ordnance and targeting calls for the 0.35 game assemblies. Ignore cargo stations when evaluating weapons.
+- Fix favorite star hit areas, text input reaching the camera, and Ctrl+A / Ctrl+D lateral drift. Improve the Debug self-test contrast.
+- Check terrain clearance and sightline when focusing a selection or a generated factory building. Manual flight can still pass through hills.
+- Migrate recognized stock production queues and preserve matching factory sites, timers and generated visuals across reloads. Show Sandbox pauses and mode restrictions in the UI.
+- Reject unsupported factory file versions, unknown JSON fields and invalid budget records before migration. Pause unsafe writes until reload. Check for external edits before replacing files and restrict saved group names to the groups folder.
+- Include a checksum and [validation notes](docs/validation-1.4.4.md). Remote clients and dedicated servers remain untested.
 
 ## [1.4.3] - 2026-08-03
 

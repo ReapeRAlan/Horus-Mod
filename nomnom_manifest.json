@@ -14,7 +14,7 @@
   "artifacts": [
     {
       "version": "1.4.4",
-      "artifactUrl": "./Horus-1.4.4-local.1.zip"
+      "artifactUrl": "https://github.com/ReapeRAlan/Horus-Mod/releases/download/v1.4.4/Horus_Mod_Starter_v1.4.4.zip"
     }
   ]
 }

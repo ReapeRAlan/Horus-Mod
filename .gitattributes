@@ -1,0 +1,2 @@
+docs/BepInEx.dev.cfg export-ignore
+Directory.Build.props.template export-ignore
