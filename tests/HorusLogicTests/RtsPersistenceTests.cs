@@ -12,6 +12,24 @@ internal static class RtsPersistenceTests
         check("Sandbox placements take precedence over disk", !RtsPersistence.ShouldRestore(false, 1));
         check("a mode switch retains live anchors and timers", !RtsPersistence.ShouldRestore(true, 1));
         check("a deleted factory stays deleted on mode switch", !RtsPersistence.ShouldRestore(true, 0));
+        check("saved building wins over an edited preset",
+            RtsPersistence.SavedVisual("Large Factory", "Storage Tank") == "Large Factory");
+        check("older records can recover the building from the preset",
+            RtsPersistence.SavedVisual(null, "Large Factory") == "Large Factory");
+        var saved = new SerializableFactoryList();
+        saved.factories.Add(new SerializableFactory
+        {
+            id = "boscali", isVirtual = true, visualBuilding = "Large Factory", anchorUnitName = "Large Factory",
+            globalX = 9961.1f, globalY = 120.6f, globalZ = 1992.8f, yaw = 92f,
+            productionTimer = 4.8f, productionIntervalSeconds = 90f, productionUnitKeys = { "LightTruck1_AA" }
+        });
+        var record = RtsPersistence.ReadInstances(RtsPersistence.Serialize(saved)).factories[0];
+        check("restart preserves global site, heading and visual",
+            record.globalX == 9961.1f && record.globalY == 120.6f && record.globalZ == 1992.8f &&
+            record.yaw == 92f && record.isVirtual && record.visualBuilding == "Large Factory" && !record.anchorDestroyed);
+        check("restart preserves the stock production queue and 85.2 s remaining",
+            record.productionUnitKeys[0] == "LightTruck1_AA" &&
+            Math.Abs(record.productionIntervalSeconds - record.productionTimer - 85.2f) < 0.001f);
         check("legacy version-only file has no snapshot", RtsPersistence.ReadInstances("{\"version\":1}") == null);
         check("explicit empty snapshot is valid", RtsPersistence.ReadInstances("{\"factories\":[]}").factories.Count == 0);
         foreach (var invalid in new[] { "{\"factories\":[{}]}", "{\"factories\":[{\"id\":\"a\"},{\"id\":\"a\"}]}",

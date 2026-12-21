@@ -16,6 +16,7 @@
     <Compile Include="../../src/Economy/RtsEconomyData.cs" Link="RtsEconomyData.cs" />
     <Compile Include="../../src/Economy/RtsPersistence.cs" Link="RtsPersistence.cs" />
     <Compile Include="../../src/Interaction/HorusTextInputPolicy.cs" Link="HorusTextInputPolicy.cs" />
+    <Compile Include="../../src/Interaction/FocusViewPolicy.cs" Link="FocusViewPolicy.cs" />
     <Compile Include="../../src/UI/CatalogRowLayout.cs" Link="CatalogRowLayout.cs" />
   </ItemGroup>
 </Project>

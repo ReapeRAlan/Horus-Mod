@@ -1009,10 +1009,23 @@ namespace HorusMod.Core
             GUILayout.Label($"Production enabled/disabled: {(f.produceUnits ? "Enabled" : "Disabled")}");
             GUILayout.Label($"Production interval: {f.productionIntervalSeconds:F0}s");
             GUILayout.Label($"Next production timer: {nextIn:F1}s");
-            GUILayout.Label($"Active produced units count: {activeProduced}");
+            GUILayout.Label($"Live units produced this mission: {activeProduced}");
             GUILayout.Label($"Max active produced units: {f.maxActiveProducedUnits}");
             GUILayout.Label($"Rally point status: {rallyText}");
-            GUILayout.Label($"Anchor status: {manager.GetAnchorStatus(f)}");
+            GUILayout.Label($"Anchor status: {manager.GetAnchorStatus(f)}", HorusTheme.Hint);
+            if (f.isVirtual)
+            {
+                GUILayout.Label($"Saved site (X, Z)   {f.globalX:F1}, {f.globalZ:F1}", HorusTheme.Hint);
+                bool wasEnabled = GUI.enabled;
+                GUI.enabled = wasEnabled && RtsFactoryManager.HasLiveAnchor(f);
+                if (GUILayout.Button("Focus factory building") && f.anchorUnit != null)
+                {
+                    var def = f.anchorUnit.definition;
+                    float distance = def == null ? 100f : Mathf.Max(50f, Mathf.Max(def.length, def.width) * 2.5f);
+                    FocusAt(f.anchorUnit.transform.position, distance);
+                }
+                GUI.enabled = wasEnabled;
+            }
             GUILayout.Label($"Consumes budget: {(f.consumeBudgetForProduction ? "Yes" : "No")}");
             string runtimeStatus = economyManager?.CurrentMode == HorusMode.Sandbox
                 ? "Paused in Sandbox" : string.IsNullOrEmpty(f.lastStatus) ? "Ready" : f.lastStatus;
@@ -1491,7 +1504,42 @@ namespace HorusMod.Core
             foreach (Unit unit in worldSelection.Units)
                 if (unit != null && unit.definition != null)
                     maxRadius = Mathf.Max(maxRadius, Mathf.Max(unit.definition.length, unit.definition.width) * 2.5f);
-            CameraStateManager.i.FocusPosition(centroid, null, maxRadius);
+            FocusAt(centroid, maxRadius);
+        }
+
+        private void FocusAt(Vector3 target, float distance)
+        {
+            var camera = CameraStateManager.i;
+            if (camera == null) return;
+
+            // FocusPosition backs away along its rotation. A null rotation reuses
+            // the old view, so looking up puts the camera below a ground target.
+            Vector3 previous = camera.transform.eulerAngles;
+            float yaw = previous.y;
+            float seaY = new GlobalPosition(0f, 0f, 0f).ToLocalPosition().y;
+            if (TrySampleGroundHeight(target, out float surfaceY))
+                target.y = Mathf.Max(target.y, surfaceY);
+            target.y = Mathf.Max(target.y, seaY) + 1.5f;
+
+            bool Visible(float candidate)
+            {
+                Vector3 forward = Quaternion.Euler(candidate, yaw, 0f) * Vector3.forward;
+                Vector3 eye = target - forward * distance;
+                float floor = TrySampleGroundHeight(eye, out float ground) ? Mathf.Max(ground, seaY) : seaY;
+                return FocusViewPolicy.ClearsSurface(eye.y, floor) &&
+                       !Physics.Linecast(eye, target, 1 << 6, QueryTriggerInteraction.Ignore);
+            }
+
+            if (!FocusViewPolicy.TryPitch(Mathf.DeltaAngle(0f, previous.x), Visible, out float pitch))
+            {
+                HorusToasts.Show("Focus blocked by terrain. Try a different heading.");
+                return;
+            }
+
+            camera.FocusPosition(target, Quaternion.Euler(pitch, yaw, 0f), distance);
+            // The next right-drag uses Horus' cached angles.
+            rotationX = yaw;
+            rotationY = pitch;
         }
 
         public void DuplicateSelection()

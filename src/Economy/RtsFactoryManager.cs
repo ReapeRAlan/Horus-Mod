@@ -37,6 +37,7 @@ namespace HorusMod.Economy
         private static string InstancesPath => Path.Combine(ConfigDir, "rts_factory_instances.json");
 
         public RtsFactoriesConfig Config => config;
+        internal bool InstancesInitialized => factoriesInitialized;
 
         public RtsFactoryManager()
         {
@@ -255,7 +256,7 @@ namespace HorusMod.Economy
 
             float remainingBudget = economyManager.GetBudget(factory.factionId);
             factory.lastStatus = $"Produced {def.unitName}";
-            HorusLog.Info("Factory", $"[HORUS RTS] Factory produced: {def.unitName} cost={cost:F0} remaining={remainingBudget:F0}");
+            HorusLog.Info("Factory", $"[HORUS RTS] Factory produced: {def.unitName} cost={(consumes ? cost : 0f):F2} remaining={remainingBudget:F2}");
             AdvanceQueue(factory);
         }
 
@@ -385,7 +386,7 @@ namespace HorusMod.Economy
 
                 // Resolve visual building name
                 var preset = config?.factoryPresets?.FirstOrDefault(p => string.Equals(p.presetName, factory.presetName ?? factory.displayName, StringComparison.OrdinalIgnoreCase));
-                string visualBuildingName = preset?.visualBuilding ?? factory.visualBuilding;
+                string visualBuildingName = RtsPersistence.SavedVisual(factory.visualBuilding, preset?.visualBuilding);
 
                 if (string.IsNullOrEmpty(visualBuildingName)) continue;
 
@@ -396,8 +397,8 @@ namespace HorusMod.Economy
                 Faction factionObj = factions[faction];
                 FactionHQ hq = FactionRegistry.HQFromFaction(factionObj);
 
-                Vector3 localPos = new GlobalPosition(factory.globalX, factory.globalY, factory.globalZ).ToLocalPosition();
-                GlobalPosition globalPos = localPos.ToGlobalPosition();
+                // Saved sites are already global. The floating origin can change between missions.
+                var globalPos = new GlobalPosition(factory.globalX, factory.globalY, factory.globalZ);
 
                 Unit spawned = SpawnFactoryVisual(factory, visualBuildingName, globalPos, factory.yaw, hq, "recreate");
                 if (spawned != null)
@@ -1449,14 +1450,17 @@ namespace HorusMod.Economy
             SaveInstancesInternal();
         }
 
+        internal static bool HasLiveAnchor(RtsFactory factory) =>
+            factory != null && !factory.anchorDestroyed && !IsDeadUnit(factory.anchorUnit);
+
         public string GetAnchorStatus(RtsFactory factory)
         {
-            if (factory == null) return "missing";
-            if (factory.anchorDestroyed) return "destroyed";
-            if (factory.anchorUnit != null && IsDeadUnit(factory.anchorUnit)) return "destroyed";
-            if (factory.anchorUnit != null) return factory.isVirtual ? "virtual" : "attached";
-            if (factory.isVirtual) return "virtual / missing visual";
-            return string.IsNullOrEmpty(factory.anchorUnitName) ? "virtual" : "attached / missing";
+            if (factory == null) return "Missing factory";
+            if (factory.anchorDestroyed || (factory.anchorUnit != null && IsDeadUnit(factory.anchorUnit)))
+                return "Destroyed";
+            if (factory.isVirtual)
+                return HasLiveAnchor(factory) ? "Horus building present" : "Horus building missing";
+            return HasLiveAnchor(factory) ? "Attached unit present" : "Attached unit missing";
         }
 
         public void AutoDetectFactories()

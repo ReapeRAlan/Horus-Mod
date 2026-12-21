@@ -2071,7 +2071,9 @@ namespace HorusMod.Core
 
             if (manager.activeFactories.Count == 0)
             {
-                GUILayout.Label("No active factories.");
+                GUILayout.Label(paused && isHost && !manager.InstancesInitialized
+                    ? "Use Load Factories to see saved sites in Sandbox. Entering RTS also loads them automatically."
+                    : "No factories loaded.", HorusTheme.Hint);
             }
             else
             {
@@ -2094,6 +2096,7 @@ namespace HorusMod.Core
             GUILayout.Space(5);
             DrawFactoryCreationPanel(manager, presets, isHost);
             GUILayout.Space(5);
+            GUILayout.Label("Save keeps sites, queues and timers. A new mission recreates Horus buildings and starts with zero produced units.", HorusTheme.Hint);
             DrawFactoryBulkPanel(manager, isHost);
         }
     }

@@ -66,6 +66,10 @@ namespace HorusMod.Economy
         // A mode switch must not reload, reset timers or duplicate the building of a live factory.
         internal static bool ShouldRestore(bool initialized, int liveCount) => !initialized && liveCount == 0;
 
+        // An edited preset must not retroactively change an existing factory's building.
+        internal static string SavedVisual(string saved, string preset) =>
+            string.IsNullOrWhiteSpace(saved) ? preset : saved;
+
         private sealed class PresetFile
         {
             public int version = 1;

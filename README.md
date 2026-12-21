@@ -5,7 +5,7 @@ A Game Master/Free Camera utility mod for Nuclear Option (formerly known as Zeus
 > [!NOTE]
 > **Local compatibility build for Nuclear Option 0.35** (`1.4.3.1` based on v1.4.3). The original v1.4.3 binary cannot place units on Steam build 27525286. Back up your plugins and configuration first. Install only one Horus build. Keep older copies outside the plugin search path.
 
-The local test build logs **1.4.3.1 (retest.1)**. See the [validation notes and manual checks](docs/validation-1.4.3.1-retest.md). Use `dotnet run --project tests/HorusLogicTests/HorusLogicTests.csproj -c Release` for the offline regression suite.
+The local test build logs **1.4.3.1 (retest.2)**. See the [Focus and factory restart checks](docs/validation-1.4.3.1-retest2.md) and [previous results](docs/validation-1.4.3.1-retest.md). Use `dotnet run --project tests/HorusLogicTests/HorusLogicTests.csproj -c Release` for the offline regression suite.
 
 Build with the .NET 8 SDK and BepInEx 5 installed in the game directory. Set `$game` to that directory. Run `dotnet build HorusMod.csproj -c Release "-p:NuclearOptionDir=$game" -p:SkipPluginCopy=true` to build without installing. The project now targets .NET Framework 4.7.2 to match the Unity 6 game references used by the RC.
 
@@ -146,7 +146,7 @@ Horus does not parent live weapons to units or force an explosion inside their c
 
 ### Groups & Formations
 Open the **Groups & Formations** section in the Horus window to control group spawning:
-- **Enable Group Spawning**: Spawns a group of units in formation instead of a single unit. Renders a multi-unit Ghost Preview showing exactly where each unit will spawn.
+- **Enable Group Spawning** previews and places a formation in Sandbox. RTS Commander blocks group purchases by default. To place a single unit in RTS, turn group spawning off. A host can opt in to paid groups with `RTS / AllowGroupPurchasesInRtsMode=true`.
 - **Spawn Ground Units Stationary**: Forces ground vehicles/ships to hold position on spawn rather than patrolling or driving off.
 - **Formation**: Choose from Column, Line, Grid, Circle, or V Formation.
 - **Unit Count**: 1 to 20 units.
@@ -169,13 +169,19 @@ Even with these enabled, terrain, roads, static geometry, and map structures rem
 ### RTS / Commander Mode
 You can toggle between **Sandbox Mode** (free spawns, default) and **RTS / Commander Mode** in the Horus window:
 - **Sandbox Mode** allows free placement with the usual authority and unit restrictions. The factory list is shared across modes in a mission. Sandbox pauses production and income. Returning to RTS resets budgets and retains production timers and live units.
-- **RTS / Commander Mode**: Spawning units/groups and factory production deduct costs from the active faction's budget (**Primeva** or **Boscali**).
+- **RTS Commander** charges the active faction for successful individual purchases. Group purchases require `AllowGroupPurchasesInRtsMode=true`. Factory production charges the faction when the global and per-factory budget settings both permit it.
   - **Manual Deployment**: Click "Arm Deployment" first, view the cost preview, then left-click in the world to spawn the unit. The budget is deducted only if placement succeeds.
   - **Budget & Caps**: Starting budgets, tick income, and unit caps are loaded from `BepInEx/config/HorusMod/rts_economy.json` (auto-created on startup).
   - **Unit Costs**: Native `UnitDefinition.value` multiplied by `unitCostMultiplier`; optional overrides use stable `jsonKey` values.
   
 #### RTS Factories & Production
-Factories, bases, or carriers automatically generate income and produce units over time in RTS Mode:
+An enabled factory can generate income and produce units during active RTS simulation. Automatic registration of airbases and carriers is off by default.
+
+**Restoring a mission.** Sandbox begins with no factories in memory. To inspect saved sites immediately, open **RTS → RTS Factories & Production → Load Factories**. The first switch to RTS also loads a saved list automatically, as does the first Sandbox factory creation before autosave. A mode switch within the same mission keeps the live list. Production and income pause in Sandbox.
+
+**Save Factories** records the current site in global coordinates, heading, building, faction, queue, timer, rally point and factory settings. Edits can also trigger autosave. On a fresh mission, Horus recreates its own building at the saved site. **Horus building present** means a live building is linked. Use **Focus factory building** to inspect it. Produced units and budget balances belong to the running mission. A fresh mission starts with zero live produced units. A factory attached to an existing unit depends on finding that unit again. The file is shared across maps. Back it up before changing scenarios.
+
+Factory categories
 - **Factory Types**: 
   - `Economy`: Focuses on budget generation (e.g., +300/min).
   - `GroundProduction`: Produces ground vehicles in front of the factory exit/door area, with validated terrain height that ignores the factory roof/top.
@@ -199,7 +205,7 @@ Factories, bases, or carriers automatically generate income and produce units ov
   2. Select any unit in the unit browser list and click **Add Selected Unit To Production Queue** to append it.
   3. Select a queue entry and click **Remove Selected Queue Item**, or click **Clear Queue** to empty it.
 - **Factory Controls**: Create Factory Here, Create Factory From Aimed Unit, Delete Selected Factory, Enable/Disable Factory, Start All Factories, Stop All Factories, Add/Remove/Clear Queue, Set/Clear Rally Point, Save/Load Factories, Reload Factory Config, and Reset Factory Presets To Defaults.
-- **Group purchases** are blocked in RTS by default (`AllowGroupPurchasesInRtsMode=false`). Use Sandbox for groups or turn off Group Spawning to place individual RTS units.
+- **Group orders** on existing units are separate from buying a group.
 - **Multiplayer Safety**: Creation, deletion, editing, queue updates, production ticks, budget changes, save/load, reload, and reset actions are restricted to Single Player or Multiplayer Host. Clients can view safe UI state and see Host-only indicators.
 
 ### Multiplayer Permissions
@@ -211,6 +217,10 @@ If you do have Horus installed, the UI shows your current mode:
 - **Client (View Only)** — spawning, deleting, and budget adjustments are blocked by default.
 
 Dedicated/headless command transport is intentionally out of scope for v1.4.3. Horus currently supports single player and local-host authority only; installing the current DLL on a dedicated server does not provide a remote Game Master interface. The planned server design uses a headless-safe runtime, authenticated SteamID allowlist, versioned Mirage messages, rate limits, deduplication, server-side validation, and audit logs. Nuclear Option's loopback server-command TCP endpoint will not be reused as an unauthenticated gameplay-control channel. See [ROADMAP.md](ROADMAP.md) for the staged design.
+
+### Focus
+
+Select a unit and use **Manage → Focus** or **F**. Horus keeps the current heading and checks terrain clearance and line of sight before moving. If every tested pitch is blocked, turn the camera and try again. Free flight outside Focus still allows movement through terrain.
 
 ### Map Spawn Mode
 1. Enable **Map Spawn: ON** in the Horus window (this also opens the map).
@@ -230,7 +240,7 @@ Dedicated/headless command transport is intentionally out of scope for v1.4.3. H
 - **"Can Horus control a dedicated server?"**: Not yet. v1.4.3 has no supported headless admin transport; use Horus only in single player or as the local multiplayer host.
 
 ## Compatibility
-Compatible with NOMM/NOMNOM mod managers.
+This local test package has a relative artifact path and automatic updates disabled. Extract the plugin manually with the game closed. The package has not been tested through NOMM/NOMNOM. Remote clients, dedicated servers, other maps and all factory or unit variants have not been fully tested.
 
 ## Credits
 Original Zeus Mod concept. Re-branded and updated for GitHub release.

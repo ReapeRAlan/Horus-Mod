@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Local 1.4.3.1 (retest.2)
+
+- Check terrain clearance and sightline when focusing a selection or a generated factory building. Keep the next camera rotation in sync.
+- Identify generated and attached anchors separately, explain restart behavior and preserve the saved building choice and global site.
+- Clarify the default RTS group restriction. Package a local manifest and checksums without publishing an update.
+
 ## [1.4.3] - 2026-08-03
 
 ### Added
