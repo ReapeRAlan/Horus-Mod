@@ -18,6 +18,7 @@ namespace HorusMod.Economy
         public static RtsEconomyManager Instance { get; private set; }
 
         // ─── Current Mode ────────────────────────────────────────────────────────
+        public bool GroupPurchasesEnabled => HorusPlugin.AllowGroupPurchasesInRtsMode?.Value != false;
         public HorusMode CurrentMode { get; set; } = HorusMode.Sandbox;
         public RtsDeployMode DeployMode { get; set; } = RtsDeployMode.FreePlacementPaid;
 
@@ -60,14 +61,14 @@ namespace HorusMod.Economy
                 if (!System.IO.File.Exists(ConfigPath))
                 {
                     config = CreateDefaultConfig();
-                    string json = JsonUtility.ToJson(config, true);
+                    string json = RtsPersistence.Serialize(config);
                     System.IO.File.WriteAllText(ConfigPath, json);
                     HorusLog.Info("Economy", $"[RTS Economy] Created default config at {ConfigPath}");
                 }
                 else
                 {
                     string json = System.IO.File.ReadAllText(ConfigPath);
-                    config = JsonUtility.FromJson<RtsEconomyConfig>(json);
+                    config = RtsPersistence.Deserialize<RtsEconomyConfig>(json);
                     if (config == null) throw new Exception("Parsed config is null");
                     HorusLog.Info("Economy", $"[RTS Economy] Loaded config from {ConfigPath}");
                 }
@@ -85,7 +86,6 @@ namespace HorusMod.Economy
             {
                 HorusLog.Error("Economy", $"[RTS Economy] Config load failed: {ex.Message}. Using defaults.");
                 config = CreateDefaultConfig();
-                SaveConfig();
                 RebuildLookups();
             }
         }
@@ -149,7 +149,7 @@ namespace HorusMod.Economy
             {
                 if (config != null)
                 {
-                    string json = JsonUtility.ToJson(config, true);
+                    string json = RtsPersistence.Serialize(config);
                     System.IO.File.WriteAllText(ConfigPath, json);
                 }
             }
@@ -184,9 +184,11 @@ namespace HorusMod.Economy
         /// </summary>
         public void InitializeMatch()
         {
-            factionStates.Clear();
             var factions = FactionRegistry.factions;
             if (factions == null) return;
+            // A budget reset does not remove living units from the match or its cap.
+            var previous = new Dictionary<int, FactionEconomyState>(factionStates);
+            factionStates.Clear();
 
             for (int i = 0; i < factions.Count; i++)
             {
@@ -202,6 +204,11 @@ namespace HorusMod.Economy
                     UnitCap = budgetEntry?.unitCap ?? 30,
                     ActiveUnitCount = 0
                 };
+                if (previous.TryGetValue(i, out var old) && old.FactionName == fname)
+                {
+                    state.TrackedUnits.AddRange(old.TrackedUnits);
+                    state.CleanDeadUnits();
+                }
                 factionStates[i] = state;
                 HorusLog.Info("Economy", $"[RTS Economy] Init faction '{fname}': budget={state.Budget}, income={state.IncomePerTick}/tick, cap={state.UnitCap}");
             }
@@ -212,7 +219,17 @@ namespace HorusMod.Economy
         }
 
         /// <summary>
-        /// Resets economy state when switching back to Sandbox or ending a match.
+        /// Stop the economy while retaining the live factory list, anchors and production timers.
+        /// </summary>
+        public void PauseForSandbox()
+        {
+            CurrentMode = HorusMode.Sandbox;
+            matchInitialized = false;
+            DisarmDeployment();
+        }
+
+        /// <summary>
+        /// End the mission and release all scene-bound references.
         /// </summary>
         public void ResetMatch()
         {
@@ -453,7 +470,7 @@ namespace HorusMod.Economy
             }
 
             // Check if group purchases are allowed
-            if (HorusPlugin.AllowGroupPurchasesInRtsMode != null && !HorusPlugin.AllowGroupPurchasesInRtsMode.Value)
+            if (!GroupPurchasesEnabled)
             {
                 tx.IsValid = false;
                 tx.DenialReason = "Group purchases are disabled in RTS Mode.";

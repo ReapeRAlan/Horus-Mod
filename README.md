@@ -5,6 +5,8 @@ A Game Master/Free Camera utility mod for Nuclear Option (formerly known as Zeus
 > [!NOTE]
 > **Local compatibility build for Nuclear Option 0.35** (`1.4.3.1` based on v1.4.3). The original v1.4.3 binary cannot place units on Steam build 27525286. Back up your plugins and configuration first. Install only one Horus build. Keep older copies outside the plugin search path.
 
+The local test build logs **1.4.3.1 (retest.1)**. See the [validation notes and manual checks](docs/validation-1.4.3.1-retest.md). Use `dotnet run --project tests/HorusLogicTests/HorusLogicTests.csproj -c Release` for the offline regression suite.
+
 Build with the .NET 8 SDK and BepInEx 5 installed in the game directory. Set `$game` to that directory. Run `dotnet build HorusMod.csproj -c Release "-p:NuclearOptionDir=$game" -p:SkipPluginCopy=true` to build without installing. The project now targets .NET Framework 4.7.2 to match the Unity 6 game references used by the RC.
 
 Run `./tests/VerifyGameBindings.ps1 -GameDir $game -Plugin ./bin/Release/net472/HorusMod.dll` after a game update to check binary compatibility without starting the game. The 0.35 port uses native aircraft mounts. Horus presets store mount keys only and do not carry cargo inventories.
@@ -12,7 +14,7 @@ Run `./tests/VerifyGameBindings.ps1 -GameDir $game -Plugin ./bin/Release/net472/
 ## Features
 - Toggle Horus Mode (Free Camera + UI) with **F9**.
 - Toggle UI visibility with **F10**.
-- Search and filter the native unit catalog by category, role, favorites, and recent use.
+- Search and filter the native unit catalog by category, role, favorites, and recent use. Click the star to toggle a favorite. Click the row to arm the unit. While typing, Horus pauses its movement keys and shortcuts. Press Enter or Esc or click outside the field to resume.
 - Spawn selected units at the mouse cursor with **Left Click**.
 - Select units with **Left Click**, add with **Shift + Left Click**, or drag a selection box.
 - Issue formation-aware move orders with a quick **Right Click**; drag right mouse at least 10 pixels to rotate the camera. A stationary hold remains a click.
@@ -166,7 +168,7 @@ Even with these enabled, terrain, roads, static geometry, and map structures rem
 
 ### RTS / Commander Mode
 You can toggle between **Sandbox Mode** (free spawns, default) and **RTS / Commander Mode** in the Horus window:
-- **Sandbox Mode**: Spawning is free and unrestricted.
+- **Sandbox Mode** allows free placement with the usual authority and unit restrictions. The factory list is shared across modes in a mission. Sandbox pauses production and income. Returning to RTS resets budgets and retains production timers and live units.
 - **RTS / Commander Mode**: Spawning units/groups and factory production deduct costs from the active faction's budget (**Primeva** or **Boscali**).
   - **Manual Deployment**: Click "Arm Deployment" first, view the cost preview, then left-click in the world to spawn the unit. The budget is deducted only if placement succeeds.
   - **Budget & Caps**: Starting budgets, tick income, and unit caps are loaded from `BepInEx/config/HorusMod/rts_economy.json` (auto-created on startup).
@@ -185,23 +187,23 @@ Factories, bases, or carriers automatically generate income and produce units ov
 - **Queue Loop**: Add units or compatible buildings to a factory's queue; it loops through the production list automatically. If budget or unit cap is insufficient, production pauses and reports the reason.
 - **Rally Points**: Set a rally point using targeted aim. Produced ground, naval, and AI air units receive a real movement order after spawning.
 - **Playable Factions**: Factories require a real faction with an active HQ. Neutral remains available for Sandbox unit placement but is rejected for factories with an explicit status instead of an index error.
-- **Config Migration**: Incomplete older economy/factory JSON files are filled with current defaults (including working production queues) and saved automatically.
+- **Config migration** fills missing economy data and updates complete legacy queues in matching stock presets. Custom queue entries must use valid unit keys. A version-only file holds no recoverable factory records.
 - **Persistent Instances**: Factory presets are saved in `BepInEx/config/HorusMod/rts_factories.json`; placed factory instances are saved in `BepInEx/config/HorusMod/rts_factory_instances.json`.
 - **Economy Config**: Budgets, passive income, caps, and costs are saved in `BepInEx/config/HorusMod/rts_economy.json`. Global passive income is optional and lower than factory income in default configs.
 - **How to Create Factories**:
   1. Under the **RTS Factories & Production** panel, select a preset (e.g. Ground Vehicle Factory).
-  2. Click **Create Factory Here** to spawn a virtual factory with a visible building at the current Horus placement point.
+  2. Choose **Arm Factory Placement** and click on terrain in the world or on the map. **Create Factory Here** uses the current placement point.
   3. Or click **Create Factory From Aimed Unit** while aiming at an existing valid unit to attach a factory without spawning an extra visual building.
 - **How to Manage Queue**:
   1. Select an active factory from the panel list.
   2. Select any unit in the unit browser list and click **Add Selected Unit To Production Queue** to append it.
   3. Select a queue entry and click **Remove Selected Queue Item**, or click **Clear Queue** to empty it.
 - **Factory Controls**: Create Factory Here, Create Factory From Aimed Unit, Delete Selected Factory, Enable/Disable Factory, Start All Factories, Stop All Factories, Add/Remove/Clear Queue, Set/Clear Rally Point, Save/Load Factories, Reload Factory Config, and Reset Factory Presets To Defaults.
-- **Group Spawning**: Group spawning remains disabled by default. RTS/Commander Mode is separate from Sandbox Mode.
+- **Group purchases** are blocked in RTS by default (`AllowGroupPurchasesInRtsMode=false`). Use Sandbox for groups or turn off Group Spawning to place individual RTS units.
 - **Multiplayer Safety**: Creation, deletion, editing, queue updates, production ticks, budget changes, save/load, reload, and reset actions are restricted to Single Player or Multiplayer Host. Clients can view safe UI state and see Host-only indicators.
 
 ### Multiplayer Permissions
-Horus is host-authoritative. Normal players do not need Horus Mod installed to play on a server hosted by a Game Master using Horus Mod. 
+Horus is host-authoritative. Remote clients and dedicated servers have not been verified on this local test build.
 
 If you do have Horus installed, the UI shows your current mode:
 - **Single Player** — full access.

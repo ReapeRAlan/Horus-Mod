@@ -82,6 +82,10 @@ internal static class Program
         Check("live ordnance preserves the designated selection after firing",
             inputRouterSource.Contains("spawned != null && !owner.LastPlacementWasLiveOrdnance", StringComparison.Ordinal));
 
+        FactoryProductionTests.Run(Check);
+        RtsPersistenceTests.Run(Check);
+        CatalogFavoriteTests.Run(Check);
+        TextInputTests.Run(Check, ReadRepoFile);
         Console.WriteLine($"Horus logic tests passed: {passed}");
     }
 

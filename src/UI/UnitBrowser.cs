@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using HorusMod.Core;
 using HorusMod.Data;
+using HorusMod.Interaction;
 using UnityEngine;
 
 namespace HorusMod.UI
@@ -65,6 +66,7 @@ namespace HorusMod.UI
             DrawRecents(manager);
 
             GUILayout.BeginHorizontal();
+            GUI.SetNextControlName(HorusTextInputPolicy.Prefix + "CatalogSearch");
             search = GUILayout.TextField(search, HorusTheme.SearchField, GUILayout.Height(27f));
             if (HorusWidgets.Ghost("×", GUILayout.Width(28f), GUILayout.Height(27f))) search = "";
             GUILayout.EndHorizontal();
@@ -167,16 +169,20 @@ namespace HorusMod.UI
 
         private static void DrawRow(HorusManager manager, UnitEntry entry, int index, float width)
         {
-            Rect row = new Rect(0f, index * RowHeight, width, RowHeight - 2f);
+            var layout = new CatalogRowLayout(width);
+            Rect row = new Rect(0f, index * RowHeight, layout.SelectionWidth, RowHeight - 2f);
+            Rect favorite = new Rect(layout.FavoriteX, row.y, layout.FavoriteWidth, row.height);
             bool active = selected == entry || manager.ArmedDefinition == entry.Def;
             if (GUI.Button(row, GUIContent.none, active ? HorusTheme.ListRowSelected : HorusTheme.ListRow))
             {
                 QueueSelection(manager, entry.Def);
             }
             HorusWidgets.SpriteImage(new Rect(row.x + 5f, row.y + 4f, 24f, 24f), entry.Icon, Color.white);
-            GUI.Label(new Rect(row.x + 35f, row.y, row.width - 125f, row.height), HorusWidgets.Ellipsize(entry.Display, HorusTheme.Label, row.width - 135f), HorusTheme.Label);
-            GUI.Label(new Rect(row.xMax - 85f, row.y, 54f, row.height), $"${entry.Cost:N0}", HorusTheme.ValueRight);
-            if (GUI.Button(new Rect(row.xMax - 28f, row.y + 3f, 25f, 25f), HorusPrefs.IsFavorite(entry.Key) ? "★" : "☆", HorusTheme.IconButton))
+            Rect price = new Rect(row.xMax - 56f, row.y, 54f, row.height);
+            Rect name = new Rect(row.x + 35f, row.y, Mathf.Max(0f, price.x - row.x - 37f), row.height);
+            GUI.Label(name, HorusWidgets.Ellipsize(entry.Display, HorusTheme.Label, name.width - 10f), HorusTheme.Label);
+            GUI.Label(price, $"${entry.Cost:N0}", HorusTheme.ValueRight);
+            if (GUI.Button(favorite, HorusPrefs.IsFavorite(entry.Key) ? "★" : "☆", HorusTheme.IconButton))
                 pendingFavoriteKey = entry.Key;
         }
 

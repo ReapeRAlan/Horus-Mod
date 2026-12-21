@@ -65,15 +65,16 @@ namespace HorusMod.Interaction
         public void Update()
         {
             bool mapOpen = DynamicMap.mapMaximized;
-            if (groupOrderTargetMode != HorusGroupOrderTargetMode.None && Input.GetKeyDown(KeyCode.Escape))
+            bool allowShortcuts = !owner.IsEditingText;
+            if (allowShortcuts && groupOrderTargetMode != HorusGroupOrderTargetMode.None && Input.GetKeyDown(KeyCode.Escape))
             {
                 CancelGroupOrderTargeting(showToast: true);
-                overlay.Update();
+                overlay.Update(allowShortcuts);
                 return;
             }
-            if (patrolPlanning && HandlePatrolKeyboard())
+            if (allowShortcuts && patrolPlanning && HandlePatrolKeyboard())
             {
-                overlay.Update();
+                overlay.Update(allowShortcuts);
                 return;
             }
             if (patrolPlanning && mapOpen)
@@ -103,14 +104,14 @@ namespace HorusMod.Interaction
             bool inspectRmbUi = Input.GetMouseButtonDown(1) || Input.GetMouseButtonUp(1) || rmbTracking;
             bool overRmbGui = overHorusUi || (inspectRmbUi && IsPointerOverInteractiveGameUi(Input.mousePosition));
 
-            HandleEmergencyAndShortcuts(mapOpen);
+            if (allowShortcuts) HandleEmergencyAndShortcuts(mapOpen);
             if (mapOpen)
             {
                 CancelPointerCapture();
                 // DynamicMap is itself a Unity UI surface, so EventSystem reports it as
                 // "pointer over UI". Only Horus-owned chrome should block map commands.
                 UpdateMap(overHorusUi);
-                overlay.Update();
+                overlay.Update(allowShortcuts);
                 return;
             }
 
@@ -140,7 +141,7 @@ namespace HorusMod.Interaction
                         : Pick;
                     ExecuteGroupOrderTarget(targetPick);
                 }
-                overlay.Update();
+                overlay.Update(allowShortcuts);
                 return;
             }
 
@@ -152,7 +153,7 @@ namespace HorusMod.Interaction
                     patrolDraft.Add(Pick.Point.ToGlobalPosition());
                     HorusToasts.Show($"Patrol point {patrolDraft.Count} added");
                 }
-                overlay.Update();
+                overlay.Update(allowShortcuts);
                 return;
             }
 
@@ -171,7 +172,7 @@ namespace HorusMod.Interaction
                 if (Input.GetMouseButtonDown(2)) DeleteUnderCursor();
             }
 
-            overlay.Update();
+            overlay.Update(allowShortcuts);
         }
 
         public void Deactivate()

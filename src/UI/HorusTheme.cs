@@ -42,6 +42,10 @@ namespace HorusMod.UI
         public static GUIStyle SectionHeader { get; private set; }
         public static GUIStyle Card { get; private set; }
         public static GUIStyle Label { get; private set; }
+        public static GUIStyle DiagnosticPass { get; private set; }
+        public static GUIStyle DiagnosticFail { get; private set; }
+        public static GUIStyle Notice { get; private set; }
+        public static GUIStyle Hint { get; private set; }
         public static GUIStyle LabelSmall { get; private set; }
         public static GUIStyle LabelMuted { get; private set; }
         public static GUIStyle LabelWrap { get; private set; }
@@ -108,6 +112,12 @@ namespace HorusMod.UI
 
             Label = TextStyle(13, TextHi);
             LabelSmall = TextStyle(11, TextMid);
+            DiagnosticPass = TextStyle(13, new Color(0.57f, 1f, 0.75f), TextAnchor.MiddleLeft, FontStyle.Bold);
+            DiagnosticFail = TextStyle(13, new Color(1f, 0.67f, 0.62f), TextAnchor.MiddleLeft, FontStyle.Bold);
+            Notice = TextStyle(12, new Color(1f, 0.85f, 0.48f), TextAnchor.MiddleLeft, FontStyle.Bold);
+            Notice.wordWrap = true;
+            Hint = TextStyle(12, TextHi);
+            Hint.wordWrap = true;
             LabelMuted = TextStyle(11, TextLow);
             LabelWrap = TextStyle(11, TextMid);
             LabelWrap.wordWrap = true;

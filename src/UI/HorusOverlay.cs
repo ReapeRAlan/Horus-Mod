@@ -43,9 +43,9 @@ namespace HorusMod.UI
             orders.OrderIssued += AddMarker;
         }
 
-        public void Update()
+        public void Update(bool allowShortcuts)
         {
-            if (Input.GetKeyDown(KeyCode.F1)) showHelp = !showHelp;
+            if (allowShortcuts && Input.GetKeyDown(KeyCode.F1)) showHelp = !showHelp;
             items.Clear();
             hiddenSelectionCount = 0;
             Camera cam = Camera.main;

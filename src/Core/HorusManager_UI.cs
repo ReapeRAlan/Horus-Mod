@@ -299,7 +299,20 @@ namespace HorusMod.Core
 
         private void DrawHorusWindow(int windowID)
         {
+            Event e = Event.current;
+            bool finishEditing = e.type == EventType.KeyDown &&
+                (e.keyCode == KeyCode.Escape || e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter) &&
+                string.IsNullOrEmpty(Input.compositionString);
+            // Clear the previous field before IMGUI handles a click. A field under the
+            // pointer can take focus in this same pass without swallowing the click.
+            if (textInput.ReleaseIfNeeded(GUIUtility.keyboardControl, e.rawType == EventType.MouseDown, finishEditing))
+            {
+                GUIUtility.keyboardControl = 0;
+                if (finishEditing) e.Use();
+            }
             HorusWindowRoot.Draw(this, windowID);
+            if (!hideGUI && e.rawType == EventType.Repaint)
+                textInput.Observe(GUIUtility.keyboardControl, GUI.GetNameOfFocusedControl());
         }
 
         private static readonly Dictionary<string, bool> pendingSectionStates = new Dictionary<string, bool>();
@@ -390,15 +403,16 @@ namespace HorusMod.Core
                 }
                 else
                 {
-                    economyManager.CurrentMode = HorusMode.Sandbox;
-                    economyManager.ResetMatch();
+                    economyManager.PauseForSandbox();
                     HorusLog.Info("UI", "[RTS Economy] Switched to Sandbox Mode.");
                 }
             }
             
-            // Helper text
-            if (newMode == 0) GUILayout.Label("Sandbox: Free spawning, no budget.", HorusTheme.LabelMuted);
-            else GUILayout.Label("RTS Commander: Units cost money. Factories produce units.", HorusTheme.LabelMuted);
+            GUILayout.Label("Both modes share factories. Sandbox pauses income and production. Entering RTS resets budgets.", HorusTheme.Hint);
+            bool groupsOff = economyManager != null && !economyManager.GroupPurchasesEnabled;
+            GUILayout.Label(groupsOff
+                ? "Sandbox is free. RTS charges per unit and blocks group purchases."
+                : "Sandbox is free. RTS charges for each unit in a group.", groupsOff ? HorusTheme.Notice : HorusTheme.Hint);
         }
 
         private void DrawPlacementToolsSection()
@@ -424,6 +438,7 @@ namespace HorusMod.Core
             }
             GUILayout.BeginHorizontal();
             GUILayout.Label("Alt:", GUILayout.Width(30));
+            GUI.SetNextControlName(HorusTextInputPolicy.Prefix + "Altitude");
             altitudeInputText = GUILayout.TextField(altitudeInputText, GUILayout.Width(70));
             if (GUILayout.Button("Set", GUILayout.Width(35)))
             {
@@ -433,6 +448,7 @@ namespace HorusMod.Core
                 }
             }
             GUILayout.Label("Yaw:", GUILayout.Width(30));
+            GUI.SetNextControlName(HorusTextInputPolicy.Prefix + "Yaw");
             yawInputText = GUILayout.TextField(yawInputText, GUILayout.Width(50));
             if (GUILayout.Button("Set", GUILayout.Width(35)))
             {
@@ -509,17 +525,28 @@ namespace HorusMod.Core
             }
         }
 
+        private bool GroupsBlocked => economyManager?.CurrentMode == HorusMode.RtsCommander &&
+                                      !economyManager.GroupPurchasesEnabled;
+
         private void DrawGroupsSection()
         {
             if (Event.current.type == EventType.Layout) ApplyPendingGroupUiActions();
 
+            bool previousEnabled = GUI.enabled;
+            GUI.enabled = previousEnabled && (!GroupsBlocked || enableGroupSpawn);
             bool nextGroup = GUILayout.Toggle(enableGroupSpawn, " Enable Group Spawning");
+            GUI.enabled = previousEnabled;
             if (nextGroup != enableGroupSpawn)
             {
                 pendingGroupEnabled = nextGroup ? 1 : 0;
             }
 
-            GUILayout.Label("Spawns multiple units. Disabled by default.", HorusTheme.LabelMuted);
+            if (GroupsBlocked)
+            {
+                GUILayout.Label("Group purchases are disabled in RTS. Switch to Sandbox to place groups.", HorusTheme.Notice);
+                return;
+            }
+            GUILayout.Label("Places multiple units at once.", HorusTheme.LabelMuted);
 
             if (!enableGroupSpawn) return;
 
@@ -535,6 +562,7 @@ namespace HorusMod.Core
                 GUILayout.Box("CUSTOM GROUP EDITOR");
                 GUILayout.BeginHorizontal();
                 GUILayout.Label("Group Name:", GUILayout.Width(80));
+                GUI.SetNextControlName(HorusTextInputPolicy.Prefix + "GroupName");
                 customGroupName = GUILayout.TextField(customGroupName, GUILayout.Width(150));
                 GUILayout.EndHorizontal();
 
@@ -621,6 +649,7 @@ namespace HorusMod.Core
                 
                 GUILayout.BeginHorizontal();
                 GUILayout.Label("Custom Spacing:", GUILayout.Width(110));
+                GUI.SetNextControlName(HorusTextInputPolicy.Prefix + "GroupSpacing");
                 groupSpacingInputText = GUILayout.TextField(groupSpacingInputText, GUILayout.Width(60));
                 if (GUILayout.Button("Set", GUILayout.Width(40)))
                 {
@@ -665,6 +694,7 @@ namespace HorusMod.Core
             
             GUILayout.BeginHorizontal();
             GUILayout.Label("Custom:", GUILayout.Width(55));
+            GUI.SetNextControlName(HorusTextInputPolicy.Prefix + "DeleteRange");
             deleteRangeInputText = GUILayout.TextField(deleteRangeInputText, GUILayout.Width(60));
             if (GUILayout.Button("Set", GUILayout.Width(40)))
             {
@@ -1177,6 +1207,7 @@ namespace HorusMod.Core
             bool ambiguousAircraftKey = UnitCatalog.FindAll(definition.jsonKey).Count > 1;
             if (ambiguousAircraftKey)
                 GUILayout.Label("Duplicate aircraft jsonKey: named preset writes are disabled because the persistent key is ambiguous.", HorusTheme.LabelMuted);
+            GUI.SetNextControlName(HorusTextInputPolicy.Prefix + "PresetName");
             state.PresetName = GUILayout.TextField(state.PresetName ?? "New preset");
             GUILayout.BeginHorizontal();
             bool previous = GUI.enabled;
@@ -1735,7 +1766,7 @@ namespace HorusMod.Core
             int scenery = UnitCatalog.Count(UnitKind.Scenery);
             int ordnance = UnitCatalog.Count(UnitKind.Missile);
             int other = UnitCatalog.Count(UnitKind.Other);
-            GUILayout.Label($"v1.3 catalog: ORD {ordnance} · PROP {other} · conflicts {UnitCatalog.Conflicts.Count}", HorusTheme.LabelSmall);
+            GUILayout.Label($"Catalog: ORD {ordnance} · PROP {other} · conflicts {UnitCatalog.Conflicts.Count}", HorusTheme.LabelSmall);
             HorusLoadoutPresetStore.EnsureLoaded();
             DiagnosticRow("Loadout preset store readable", string.IsNullOrEmpty(HorusLoadoutPresetStore.LastLoadError), HorusLoadoutPresetStore.LastLoadError);
             GUILayout.Label($"Catalog: AIR {aircraft} · GND {ground} · SEA {sea} · BLD {building} · SCN {scenery}", HorusTheme.LabelSmall);
@@ -1746,10 +1777,10 @@ namespace HorusMod.Core
 
         private static void DiagnosticRow(string name, bool success, string detail = null)
         {
-            Color previous = GUI.contentColor;
-            GUI.contentColor = success ? HorusTheme.Success : HorusTheme.Danger;
-            GUILayout.Label($"{(success ? "PASS" : "FAIL")}  {name}{(string.IsNullOrEmpty(detail) ? "" : " · " + detail)}", HorusTheme.LabelSmall);
-            GUI.contentColor = previous;
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(success ? "PASS" : "FAIL", success ? HorusTheme.DiagnosticPass : HorusTheme.DiagnosticFail, GUILayout.Width(48f));
+            GUILayout.Label(string.IsNullOrEmpty(detail) ? name : $"{name} - {detail}", HorusTheme.Hint);
+            GUILayout.EndHorizontal();
         }
 
         private void RunSelfTest()
@@ -2028,6 +2059,10 @@ namespace HorusMod.Core
             GUILayout.Space(5);
             if (!Section("RTS Factories & Production", ref showFactoryTools)) return;
 
+            bool paused = economyManager?.CurrentMode == HorusMode.Sandbox;
+            GUILayout.Label(paused ? "Shared factories - paused in Sandbox. Switch to RTS to produce."
+                                   : "Shared factories - switching to Sandbox pauses production.",
+                            paused ? HorusTheme.Notice : HorusTheme.Hint);
             GUILayout.Label($"Factories System: {(manager.Config.settings.enableFactories ? "Enabled" : "Disabled")}");
             if (!isHost)
             {
@@ -2045,7 +2080,7 @@ namespace HorusMod.Core
                 {
                     var factory = manager.activeFactories[i];
                     string prefix = selectedFactory == factory ? "* " : "  ";
-                    string status = factory.enabled ? "ON" : "OFF";
+                    string status = !factory.enabled ? "OFF" : paused ? "PAUSED" : "ON";
                     if (GUILayout.Button($"{prefix}{i + 1}. {factory.displayName} ({factory.factionName}) - {status}"))
                     {
                         pendingFactorySelection = factory;

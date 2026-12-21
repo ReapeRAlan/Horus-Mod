@@ -2,8 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text;
-using System.Text.RegularExpressions;
 using UnityEngine;
 using Mirage;
 using HorusMod.Core;
@@ -22,6 +20,8 @@ namespace HorusMod.Economy
 
         public List<RtsFactory> activeFactories = new List<RtsFactory>();
         private RtsFactoriesConfig config;
+        private bool factoriesInitialized;
+        private bool snapshotReadFailed;
         private float incomeAccumulator;
         private float cleanupAccumulator;
         private readonly Dictionary<string, float> lastBlockLogTimes = new Dictionary<string, float>();
@@ -48,9 +48,8 @@ namespace HorusMod.Economy
 
         public void InitializeMatchFactories()
         {
-            activeFactories.Clear();
-            LoadOrCreateConfig();
-            LoadInstancesInternal();
+            if (!factoriesInitialized) LoadOrCreateConfig();
+            if (!PrepareInstances()) return;
 
             // Log available buildings for reference
             if (Encyclopedia.i != null && Encyclopedia.i.buildings != null)
@@ -74,7 +73,10 @@ namespace HorusMod.Economy
 
         public void ResetMatchFactories()
         {
+            factoriesInitialized = false;
+            snapshotReadFailed = false;
             activeFactories.Clear();
+            lastBlockLogTimes.Clear();
             HorusLog.Info("Factory", "[HORUS RTS] Reset match factories.");
         }
 
@@ -203,8 +205,6 @@ namespace HorusMod.Economy
             UnitDefinition def = ResolveProductionDefinition(factory, nextKey);
             if (def == null)
             {
-                factory.lastStatus = $"Unit not found: {nextKey}";
-                LogBlocked(factory, "production-missing-unit", $"[HORUS RTS] Factory production blocked: missing production unit '{nextKey}'");
                 AdvanceQueue(factory);
                 return;
             }
@@ -566,10 +566,12 @@ namespace HorusMod.Economy
 
             if (def == null)
             {
+                factory.lastStatus = $"Unit not found: {unitKey}";
                 LogBlocked(factory, "production-unit-missing-" + unitKey, $"[HORUS RTS] Factory production blocked: missing production unit '{unitKey}'");
             }
             else
             {
+                factory.lastStatus = $"{def.unitName} is incompatible with {factory.factoryType}";
                 LogBlocked(factory, "production-unit-incompatible-" + unitKey, $"[HORUS RTS] Factory production blocked: '{def.unitName}' is incompatible with {factory.factoryType}");
             }
 
@@ -1066,7 +1068,7 @@ namespace HorusMod.Economy
 
             if (preset.produceUnits && queue.Count == 0)
             {
-                queue.AddRange(GetDefaultProductionQueue(type));
+                queue = FactoryProductionKeys.CreateQueue(type);
             }
 
             return new RtsFactory
@@ -1094,25 +1096,6 @@ namespace HorusMod.Economy
                 spawnRadius = 50f,
                 visualBuilding = preset.visualBuilding
             };
-        }
-
-        private List<string> GetDefaultProductionQueue(RtsFactoryType type)
-        {
-            switch (type)
-            {
-                case RtsFactoryType.GroundProduction:
-                    return new List<string> { "Nailer" };
-                case RtsFactoryType.AirProduction:
-                    return new List<string> { "Cricket" };
-                case RtsFactoryType.NavalProduction:
-                    return new List<string> { "Goldfinch" };
-                case RtsFactoryType.DefenseProduction:
-                    return new List<string> { "23mm AAA Emplacement", "IRM-S1 Emplacement", "AT-145 Emplacement", "Guard Tower", "Pillbox", "Radar Station" };
-                case RtsFactoryType.MixedProduction:
-                    return new List<string> { "Nailer", "Cricket", "Goldfinch", "23mm AAA Emplacement", "IRM-S1 Emplacement", "Guard Tower" };
-                default:
-                    return new List<string>();
-            }
         }
 
         private bool CanMutateFactories(string action)
@@ -1169,7 +1152,7 @@ namespace HorusMod.Economy
 
         public RtsFactory CreateFactoryAtPlacement(Vector3 localPos, float yaw, string presetName, int factionIndex)
         {
-            if (!CanMutateFactories("create factory")) return null;
+            if (!CanMutateFactories("create factory") || !PrepareInstances()) return null;
             if (config?.settings == null || !config.settings.enableFactories)
             {
                 ReportFactoryRejected("Factory system is disabled in config");
@@ -1239,7 +1222,7 @@ namespace HorusMod.Economy
 
         public RtsFactory CreateFactoryFromUnit(Unit targetUnit, string presetName)
         {
-            if (!CanMutateFactories("create factory from aimed unit")) return null;
+            if (!CanMutateFactories("create factory from aimed unit") || !PrepareInstances()) return null;
             if (targetUnit == null) return null;
             if (config?.settings == null || !config.settings.enableFactories)
             {
@@ -1301,11 +1284,8 @@ namespace HorusMod.Economy
             return factory;
         }
 
-        public void DeleteFactory(RtsFactory factory)
+        private static void RemoveVirtualAnchor(RtsFactory factory)
         {
-            if (!CanMutateFactories("delete factory")) return;
-            if (factory == null) return;
-
             // Clean up visual building if it is virtual
             if (factory.isVirtual && factory.anchorUnit != null)
             {
@@ -1327,7 +1307,14 @@ namespace HorusMod.Economy
                 }
                 factory.anchorUnit = null;
             }
+        }
 
+        public void DeleteFactory(RtsFactory factory)
+        {
+            if (!CanMutateFactories("delete factory")) return;
+            if (factory == null) return;
+
+            RemoveVirtualAnchor(factory);
             activeFactories.Remove(factory);
             HorusLog.Info("Factory", $"[HORUS RTS] Factory deleted: {factory.displayName} id={factory.id}");
             SaveInstancesInternal();
@@ -1363,7 +1350,7 @@ namespace HorusMod.Economy
 
         public void StartAllFactories()
         {
-            if (!CanMutateFactories("start all factories")) return;
+            if (!CanMutateFactories("start all factories") || !PrepareInstances()) return;
             foreach (var factory in activeFactories)
             {
                 if (factory != null && !factory.anchorDestroyed) factory.enabled = true;
@@ -1374,7 +1361,7 @@ namespace HorusMod.Economy
 
         public void StopAllFactories()
         {
-            if (!CanMutateFactories("stop all factories")) return;
+            if (!CanMutateFactories("stop all factories") || !PrepareInstances()) return;
             foreach (var factory in activeFactories)
             {
                 if (factory != null) factory.enabled = false;
@@ -1550,7 +1537,7 @@ namespace HorusMod.Economy
                     factoryPresets = GetDefaultPresets()
                 };
                 NormalizeConfig(config);
-                SaveConfig(ConfigPath, config);
+                // A parse failure must not replace a user's file with defaults.
             }
         }
 
@@ -1581,18 +1568,21 @@ namespace HorusMod.Economy
 
                 if (string.IsNullOrEmpty(existing.type)) { existing.type = defaultPreset.type; changed = true; }
                 if (string.IsNullOrEmpty(existing.visualBuilding)) { existing.visualBuilding = defaultPreset.visualBuilding; changed = true; }
-                if (existing.productionIntervalSeconds <= 0f) { existing.productionIntervalSeconds = defaultPreset.productionIntervalSeconds; changed = true; }
+                if (existing.productionIntervalSeconds < 0f ||
+                    (existing.productionIntervalSeconds == 0f && defaultPreset.productionIntervalSeconds > 0f))
+                {
+                    existing.productionIntervalSeconds = defaultPreset.productionIntervalSeconds;
+                    changed = true;
+                }
                 if (existing.maxActiveProducedUnits < 0 || (existing.produceUnits && existing.maxActiveProducedUnits == 0))
                 {
                     existing.maxActiveProducedUnits = defaultPreset.maxActiveProducedUnits;
                     changed = true;
                 }
                 if (existing.productionUnitKeys == null) { existing.productionUnitKeys = new List<string>(); changed = true; }
-                if (existing.produceUnits && existing.productionUnitKeys.Count == 0 && defaultPreset.productionUnitKeys != null)
-                {
-                    existing.productionUnitKeys = new List<string>(defaultPreset.productionUnitKeys);
+                if (Enum.TryParse(existing.type, out RtsFactoryType productionType) &&
+                    MigrateProductionQueue(existing.presetName, productionType, existing.productionUnitKeys))
                     changed = true;
-                }
             }
 
             foreach (var preset in cfg.factoryPresets)
@@ -1601,6 +1591,13 @@ namespace HorusMod.Economy
                 HorusLog.Info("Factory", $"[HORUS RTS] Factory preset loaded: {preset.presetName} visual={preset.visualBuilding}");
             }
             return changed;
+        }
+
+        private static bool MigrateProductionQueue(string name, RtsFactoryType type, List<string> queue)
+        {
+            if (!FactoryProductionKeys.Migrate(name, type, queue)) return false;
+            HorusLog.Info("Factory", $"[HORUS RTS] Migrated stock queue '{name}' to game keys [{string.Join(", ", queue)}].");
+            return true;
         }
 
         private static FactoryPreset ClonePreset(FactoryPreset preset)
@@ -1631,121 +1628,39 @@ namespace HorusMod.Economy
             HorusLog.Info("Factory", "[HORUS RTS] Factory presets reset to defaults.");
         }
 
-        private static RtsFactoriesConfig LoadConfig(string path)
+        private static RtsFactoriesConfig LoadConfig(string path) =>
+            RtsPersistence.ReadPresets(File.ReadAllText(path));
+
+        public static void SaveConfig(string path, RtsFactoriesConfig cfg) =>
+            File.WriteAllText(path, RtsPersistence.WritePresets(cfg));
+
+        // Sandbox placements also autosave. Read any earlier records before adding
+        // the first factory, so a placement cannot silently replace a previous snapshot.
+        private bool PrepareInstances()
         {
-            var cfg = new RtsFactoriesConfig
+            if (snapshotReadFailed)
             {
-                settings = new RtsFactoriesSettings(),
-                factoryPresets = GetDefaultPresets()
-            };
-
-            if (!File.Exists(path)) return cfg;
-
-            try
-            {
-                string text = File.ReadAllText(path);
-                
-                // Parse settings block
-                var settingsMatch = Regex.Match(text, @"""settings""\s*:\s*\{([^}]+)\}");
-                if (settingsMatch.Success)
-                {
-                    string settingsJson = "{" + settingsMatch.Groups[1].Value + "}";
-                    var loadedSettings = JsonUtility.FromJson<RtsFactoriesSettings>(settingsJson);
-                    if (loadedSettings != null) cfg.settings = loadedSettings;
-                }
-
-                // Parse factoryPresets block
-                var presetsMatch = Regex.Match(text, @"""factoryPresets""\s*:\s*\{([\s\S]+)\}\s*\}");
-                if (presetsMatch.Success)
-                {
-                    string presetsContent = presetsMatch.Groups[1].Value;
-                    var presetMatches = Regex.Matches(presetsContent, @"""([^""]+)""\s*:\s*\{([^}]+)\}");
-                    if (presetMatches.Count > 0)
-                    {
-                        cfg.factoryPresets.Clear();
-                        foreach (Match m in presetMatches)
-                        {
-                            string presetName = m.Groups[1].Value;
-                            string body = m.Groups[2].Value;
-                            string presetJson = "{" + body + "}";
-                            var preset = JsonUtility.FromJson<FactoryPreset>(presetJson);
-                            if (preset != null)
-                            {
-                                preset.presetName = presetName;
-                                cfg.factoryPresets.Add(preset);
-                            }
-                        }
-                    }
-                }
+                ReportFactoryRejected("Repair the saved factory file and use Load Factories first");
+                return false;
             }
-            catch (Exception ex)
+            if (RtsPersistence.ShouldRestore(factoriesInitialized, activeFactories.Count))
             {
-                HorusLog.Warning("Factory", $"[HORUS RTS] Failed to parse factory config: {ex.Message}. Using defaults.");
+                if (!LoadInstancesInternal()) return false;
+                if (activeFactories.Count > 0 && RtsEconomyManager.Instance?.CurrentMode == HorusMode.Sandbox)
+                    RecreateVirtualFactoryAnchors();
             }
-
-            return cfg;
+            factoriesInitialized = true;
+            return true;
         }
 
-        public static void SaveConfig(string path, RtsFactoriesConfig cfg)
+        public bool SaveInstances()
         {
-            StringBuilder sb = new StringBuilder();
-            sb.AppendLine("{");
-            sb.AppendLine("  \"version\": 1,");
-            sb.AppendLine("  \"settings\": {");
-            sb.AppendLine($"    \"enableFactories\": {(cfg.settings.enableFactories ? "true" : "false")},");
-            sb.AppendLine($"    \"factoryIncomeEnabled\": {(cfg.settings.factoryIncomeEnabled ? "true" : "false")},");
-            sb.AppendLine($"    \"factoryProductionEnabled\": {(cfg.settings.factoryProductionEnabled ? "true" : "false")},");
-            sb.AppendLine($"    \"productionConsumesBudget\": {(cfg.settings.productionConsumesBudget ? "true" : "false")},");
-            sb.AppendLine($"    \"autoStartFactories\": {(cfg.settings.autoStartFactories ? "true" : "false")},");
-            sb.AppendLine($"    \"maxFactoriesPerFaction\": {cfg.settings.maxFactoriesPerFaction},");
-            sb.AppendLine($"    \"autoCreateFactoryForAirbaseUnits\": {(cfg.settings.autoCreateFactoryForAirbaseUnits ? "true" : "false")},");
-            sb.AppendLine($"    \"autoCreateFactoryForCarriers\": {(cfg.settings.autoCreateFactoryForCarriers ? "true" : "false")}");
-            sb.AppendLine("  },");
-            sb.AppendLine("  \"factoryPresets\": {");
-
-            for (int i = 0; i < cfg.factoryPresets.Count; i++)
-            {
-                var preset = cfg.factoryPresets[i];
-                sb.AppendLine($"    \"{EscapeJson(preset.presetName)}\": {{");
-                sb.AppendLine($"      \"type\": \"{EscapeJson(preset.type)}\",");
-                sb.AppendLine($"      \"incomePerMinute\": {preset.incomePerMinute},");
-                sb.AppendLine($"      \"produceUnits\": {(preset.produceUnits ? "true" : "false")},");
-                sb.AppendLine($"      \"productionIntervalSeconds\": {preset.productionIntervalSeconds},");
-                sb.AppendLine($"      \"maxActiveProducedUnits\": {preset.maxActiveProducedUnits},");
-                sb.AppendLine($"      \"visualBuilding\": \"{EscapeJson(preset.visualBuilding)}\",");
-                sb.Append("      \"productionUnitKeys\": [");
-                if (preset.productionUnitKeys != null && preset.productionUnitKeys.Count > 0)
-                {
-                    for (int j = 0; j < preset.productionUnitKeys.Count; j++)
-                    {
-                        sb.Append($"\"{EscapeJson(preset.productionUnitKeys[j])}\"");
-                        if (j < preset.productionUnitKeys.Count - 1) sb.Append(", ");
-                    }
-                }
-                sb.AppendLine("]");
-                sb.Append("    }");
-                if (i < cfg.factoryPresets.Count - 1) sb.AppendLine(",");
-                else sb.AppendLine();
-            }
-            sb.AppendLine("  }");
-            sb.AppendLine("}");
-
-            File.WriteAllText(path, sb.ToString());
+            return CanMutateFactories("save factories") && PrepareInstances() && SaveInstancesInternal();
         }
 
-        private static string EscapeJson(string value)
+        private bool SaveInstancesInternal()
         {
-            return (value ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"");
-        }
-
-        public void SaveInstances()
-        {
-            if (!CanMutateFactories("save factories")) return;
-            SaveInstancesInternal();
-        }
-
-        private void SaveInstancesInternal()
-        {
+            if (snapshotReadFailed) return false;
             try
             {
                 Directory.CreateDirectory(ConfigDir);
@@ -1754,45 +1669,69 @@ namespace HorusMod.Economy
                 {
                     serializableList.factories.Add(FromRuntime(f));
                 }
-                string json = JsonUtility.ToJson(serializableList, true);
+                string json = RtsPersistence.Serialize(serializableList);
                 File.WriteAllText(InstancesPath, json);
                 HorusLog.Info("Factory", $"[HORUS RTS] Factory saved: count={activeFactories.Count}");
+                return true;
             }
             catch (Exception ex)
             {
                 HorusLog.Error("Factory", $"[HORUS RTS] Failed to save factory instances: {ex.Message}");
+                return false;
             }
         }
 
-        public void LoadInstances()
+        public bool LoadInstances()
         {
-            if (!CanMutateFactories("load factories")) return;
-            LoadInstancesInternal();
+            if (!CanMutateFactories("load factories") || !LoadInstancesInternal()) return false;
+            factoriesInitialized = true;
             RecreateVirtualFactoryAnchors();
+            return true;
         }
 
-        private void LoadInstancesInternal()
+        private bool LoadInstancesInternal()
         {
-            activeFactories.Clear();
-            if (!File.Exists(InstancesPath)) return;
+            snapshotReadFailed = false;
+            if (!File.Exists(InstancesPath)) return true;
             try
             {
-                string json = File.ReadAllText(InstancesPath);
-                var list = JsonUtility.FromJson<SerializableFactoryList>(json);
-                if (list != null && list.factories != null)
+                var list = RtsPersistence.ReadInstances(File.ReadAllText(InstancesPath));
+                if (list == null)
                 {
-                    foreach (var sf in list.factories)
-                    {
-                        var factory = ToRuntime(sf);
-                        NormalizeLoadedFactory(factory);
-                        activeFactories.Add(factory);
-                    }
-                    HorusLog.Info("Factory", $"[HORUS RTS] Factory loaded: count={activeFactories.Count}");
+                    HorusLog.Info("Factory", "Legacy file contains no saved factory records. Keeping live factories.");
+                    return true;
                 }
+                // Resolve the whole snapshot before replacing anything. A failed load leaves
+                // the current match intact. A repeated load reuses its live visual anchors.
+                var restored = new List<RtsFactory>();
+                foreach (var sf in list.factories)
+                {
+                    var factory = ToRuntime(sf);
+                    var live = activeFactories.Find(f => f != null && !string.IsNullOrEmpty(f.id) && f.id == sf.id);
+                    if (live != null && factory.isVirtual == live.isVirtual)
+                    {
+                        factory.anchorUnit = live.anchorUnit;
+                        factory.activeProducedUnits = live.activeProducedUnits;
+                    }
+                    NormalizeLoadedFactory(factory);
+                    restored.Add(factory);
+                }
+                // Only an explicit, successfully parsed reload can replace a live list.
+                foreach (var old in activeFactories)
+                    if (old != null && old.isVirtual && old.anchorUnit != null &&
+                        !restored.Any(f => f.anchorUnit == old.anchorUnit))
+                        RemoveVirtualAnchor(old);
+                activeFactories.Clear();
+                activeFactories.AddRange(restored);
+                HorusLog.Info("Factory", $"[HORUS RTS] Factory loaded: count={activeFactories.Count}");
+                return true;
             }
             catch (Exception ex)
             {
+                snapshotReadFailed = true;
                 HorusLog.Error("Factory", $"[HORUS RTS] Failed to load factory instances: {ex.Message}");
+                HorusToasts.Show("Factory file unreadable. Autosave paused until Load Factories succeeds.");
+                return false;
             }
         }
 
@@ -1802,6 +1741,7 @@ namespace HorusMod.Economy
             if (string.IsNullOrEmpty(factory.presetName)) factory.presetName = factory.displayName;
             if (string.IsNullOrEmpty(factory.displayName)) factory.displayName = factory.presetName;
             if (factory.productionUnitKeys == null) factory.productionUnitKeys = new List<string>();
+            MigrateProductionQueue(factory.presetName, factory.factoryType, factory.productionUnitKeys);
             if (factory.activeProducedUnits == null) factory.activeProducedUnits = new List<Unit>();
 
             var preset = config?.factoryPresets?.FirstOrDefault(p => string.Equals(p.presetName, factory.presetName ?? factory.displayName, StringComparison.OrdinalIgnoreCase));
@@ -1901,7 +1841,7 @@ namespace HorusMod.Economy
                 visualBuilding = sf.visualBuilding
             };
 
-            if (!string.IsNullOrEmpty(f.anchorUnitName))
+            if (!f.isVirtual && !string.IsNullOrEmpty(f.anchorUnitName))
             {
                 f.anchorUnit = FindUnitByName(f.anchorUnitName);
             }
@@ -1941,7 +1881,7 @@ namespace HorusMod.Economy
                     produceUnits = true,
                     productionIntervalSeconds = 90,
                     maxActiveProducedUnits = 10,
-                    productionUnitKeys = new List<string> { "Nailer" },
+                    productionUnitKeys = FactoryProductionKeys.CreateQueue(RtsFactoryType.GroundProduction),
                     visualBuilding = "Large Factory"
                 },
                 new FactoryPreset
@@ -1952,7 +1892,7 @@ namespace HorusMod.Economy
                     produceUnits = true,
                     productionIntervalSeconds = 120,
                     maxActiveProducedUnits = 6,
-                    productionUnitKeys = new List<string> { "Cricket" },
+                    productionUnitKeys = FactoryProductionKeys.CreateQueue(RtsFactoryType.AirProduction),
                     visualBuilding = "Medium Aircraft Hangar"
                 },
                 new FactoryPreset
@@ -1963,7 +1903,7 @@ namespace HorusMod.Economy
                     produceUnits = true,
                     productionIntervalSeconds = 180,
                     maxActiveProducedUnits = 4,
-                    productionUnitKeys = new List<string> { "Goldfinch" },
+                    productionUnitKeys = FactoryProductionKeys.CreateQueue(RtsFactoryType.NavalProduction),
                     visualBuilding = "Large Factory"
                 },
                 new FactoryPreset
@@ -1974,7 +1914,7 @@ namespace HorusMod.Economy
                     produceUnits = true,
                     productionIntervalSeconds = 100,
                     maxActiveProducedUnits = 8,
-                    productionUnitKeys = new List<string> { "23mm AAA Emplacement", "IRM-S1 Emplacement", "AT-145 Emplacement", "Guard Tower", "Pillbox", "Radar Station" },
+                    productionUnitKeys = FactoryProductionKeys.CreateQueue(RtsFactoryType.DefenseProduction),
                     visualBuilding = "Radar Station"
                 },
                 new FactoryPreset
@@ -1985,7 +1925,7 @@ namespace HorusMod.Economy
                     produceUnits = true,
                     productionIntervalSeconds = 110,
                     maxActiveProducedUnits = 8,
-                    productionUnitKeys = new List<string> { "Nailer", "Cricket", "Goldfinch", "23mm AAA Emplacement", "IRM-S1 Emplacement", "Guard Tower" },
+                    productionUnitKeys = FactoryProductionKeys.CreateQueue(RtsFactoryType.MixedProduction),
                     visualBuilding = "Large Factory"
                 }
             };

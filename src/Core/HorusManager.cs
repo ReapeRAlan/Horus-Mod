@@ -51,6 +51,8 @@ namespace HorusMod.Core
         private string yawInputText = "0";
         private bool hideGUI = false;
         private bool isMouseOverGUI = false;
+        private readonly HorusTextInputPolicy textInput = new HorusTextInputPolicy();
+        internal bool IsEditingText => textInput.IsEditing;
         private bool mapSpawnMode = false;
         private bool mapOpenedByHorus = false;
         private bool snapToGround = true;
@@ -292,7 +294,11 @@ namespace HorusMod.Core
         public void ToggleUiVisibility()
         {
             hideGUI = !hideGUI;
-            if (hideGUI) HorusContextMenu.Close();
+            if (hideGUI)
+            {
+                textInput.RequestRelease();
+                HorusContextMenu.Close();
+            }
         }
 
         private void Awake()
@@ -337,6 +343,7 @@ namespace HorusMod.Core
 
         private void OnDisable()
         {
+            textInput.RequestRelease();
             inputRouter?.CancelPointerCapture();
             RestoreGameCursorState();
             SceneManager.sceneLoaded -= OnMissionLoaded;
@@ -365,6 +372,7 @@ namespace HorusMod.Core
 
         private void ResetRuntimeState()
         {
+            textInput.RequestRelease();
             lastLifecycleEvent = "Runtime state reset";
             HorusLog.Info("Core", "[HORUS LIFECYCLE] Runtime state reset");
             
@@ -399,10 +407,9 @@ namespace HorusMod.Core
             
             // Clear factory/economy state
             economyManager?.ResetRuntimeState();
-            if (RtsFactoryManager.Instance != null)
-            {
-                RtsFactoryManager.Instance.activeFactories.Clear();
-            }
+            selectedFactory = null;
+            pendingFactorySelection = null;
+            pendingFactoryDelete = null;
 
         }
 
@@ -424,6 +431,12 @@ namespace HorusMod.Core
         private void Start()
         {
             HorusLog.Info("Core", "[HORUS DEBUG] HorusManager Start");
+        }
+
+        private bool ToggleKeyPressed(KeyCode key)
+        {
+            // Keep F9/F10 available while suppressing custom bindings such as letters.
+            return (!IsEditingText || key == KeyCode.F9 || key == KeyCode.F10) && Input.GetKeyDown(key);
         }
 
         private void Update()
@@ -449,7 +462,7 @@ namespace HorusMod.Core
             economyManager?.Tick();
             if (HorusPermissions.InMission()) worldOrders?.Tick();
 
-            if (Input.GetKeyDown(HorusPlugin.HotkeyToggleMode.Value))
+            if (ToggleKeyPressed(HorusPlugin.HotkeyToggleMode.Value))
             {
                 HorusLog.Verbose("Input", "Toggle Horus Mode key pressed.");
                 ToggleHorusMode();
@@ -472,10 +485,11 @@ namespace HorusMod.Core
                 return;
             }
 
-            if (Input.GetKeyDown(HorusPlugin.HotkeyToggleUI.Value))
+            if (ToggleKeyPressed(HorusPlugin.HotkeyToggleUI.Value))
             {
                 if (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))
                 {
+                    textInput.RequestRelease();
                     horusActive = true;
                     hideGUI = false;
                     windowRect = HorusPrefs.ResetWindow();
@@ -494,8 +508,7 @@ namespace HorusMod.Core
                 }
                 else
                 {
-                    hideGUI = !hideGUI;
-                    if (hideGUI) HorusContextMenu.Close();
+                    ToggleUiVisibility();
                     HorusLog.Info("Core", $"UI Toggled. hideGUI = {hideGUI}");
                 }
             }
@@ -510,7 +523,13 @@ namespace HorusMod.Core
                 mapSpawnMode = false;
                 mapOpenedByHorus = false;
             }
+            bool clickedOutsideEditor = IsEditingText &&
+                (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1) || Input.GetMouseButtonDown(2)) &&
+                !IsPointerOverHorusUI;
             inputRouter.Update();
+            // A world click may never reach the window's IMGUI callback. Let the router
+            // see the click with keyboard shortcuts still suppressed for this frame.
+            if (clickedOutsideEditor) textInput.RequestRelease();
             // CameraFreeState.UpdateState is intentionally patched out while Horus is
             // active, so Horus must repair cursor drift itself.
             SetHorusCursorLock(inputRouter != null && inputRouter.Looking);
@@ -555,7 +574,7 @@ namespace HorusMod.Core
         private void HandleScrollShortcuts(bool mapOpen)
         {
             // Over the Horus window: let GUI scroll views use the wheel.
-            if (isMouseOverGUI) return;
+            if (isMouseOverGUI || IsEditingText) return;
 
             // While the map is open, only act if allowed (the map also zooms with the wheel).
             if (mapOpen && !HorusPlugin.AllowScrollWhileMapOpen.Value) return;
@@ -648,6 +667,7 @@ namespace HorusMod.Core
         private void OnApplicationFocus(bool focused)
         {
             if (!horusActive) return;
+            if (!focused) textInput.RequestRelease();
             inputRouter?.CancelPointerCapture();
             if (focused) SetHorusCursorLock(false);
         }
@@ -660,6 +680,8 @@ namespace HorusMod.Core
 
         internal void UpdateFreeCamera(bool rotateCamera)
         {
+            // Both Rewired axes and raw Unity key polling see keystrokes consumed by IMGUI.
+            if (IsEditingText) return;
             if (rotateCamera)
             {
                 if (CameraStateManager.i != null && GameManager.playerInput != null)
@@ -742,6 +764,7 @@ namespace HorusMod.Core
             if (horusActive) CaptureGameCursorState();
             if (!horusActive)
             {
+                textInput.RequestRelease();
                 ghost.Clear();
                 armedFactoryPresetName = null;
                 armedDefinitionOverride = null;
@@ -991,7 +1014,9 @@ namespace HorusMod.Core
             GUILayout.Label($"Rally point status: {rallyText}");
             GUILayout.Label($"Anchor status: {manager.GetAnchorStatus(f)}");
             GUILayout.Label($"Consumes budget: {(f.consumeBudgetForProduction ? "Yes" : "No")}");
-            GUILayout.Label($"Runtime status: {(string.IsNullOrEmpty(f.lastStatus) ? "Ready" : f.lastStatus)}");
+            string runtimeStatus = economyManager?.CurrentMode == HorusMode.Sandbox
+                ? "Paused in Sandbox" : string.IsNullOrEmpty(f.lastStatus) ? "Ready" : f.lastStatus;
+            GUILayout.Label($"Runtime status: {runtimeStatus}", HorusTheme.LabelWrap);
 
             GUILayout.Label($"Production queue (current index: {f.currentProductionIndex}):");
             if (f.productionUnitKeys == null || f.productionUnitKeys.Count == 0)
@@ -1201,13 +1226,13 @@ namespace HorusMod.Core
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("Save Factories"))
             {
-                manager.SaveInstances();
-                if (SceneSingleton<GameplayUI>.i != null) SceneSingleton<GameplayUI>.i.GameMessage("Horus: Factory instances saved.");
+                bool saved = manager.SaveInstances();
+                HorusToasts.Show(saved ? "Factory instances saved." : "Factory save failed. Check the log.");
             }
             if (GUILayout.Button("Load Factories"))
             {
-                manager.LoadInstances();
-                if (SceneSingleton<GameplayUI>.i != null) SceneSingleton<GameplayUI>.i.GameMessage("Horus: Factory instances loaded.");
+                bool loaded = manager.LoadInstances();
+                HorusToasts.Show(loaded ? $"Factory list ready ({manager.activeFactories.Count})." : "Load failed. Keeping current factories.");
             }
             GUILayout.EndHorizontal();
 
@@ -1300,6 +1325,10 @@ namespace HorusMod.Core
 
         internal void DrawFactionSelector()
         {
+            if (GroupsBlocked)
+                GUILayout.Label(enableGroupSpawn
+                    ? "RTS blocks groups. Turn off Group Spawning below to place single units."
+                    : "Group purchases are disabled in RTS. Use Sandbox for groups.", HorusTheme.Notice);
             var factions = FactionRegistry.factions;
             if (factions == null || factions.Count == 0)
             {

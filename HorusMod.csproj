@@ -8,11 +8,15 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>HorusMod</AssemblyName>
     <Version>1.4.3.1</Version>
-    <InformationalVersion>1.4.3+no035</InformationalVersion>
+    <InformationalVersion>1.4.3.1+retest.1</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
   </PropertyGroup>
 
   <ItemGroup>
     <Compile Remove="tests\**\*.cs" />
+    <!-- Never resolve Unity references from the .NET 8 test output. -->
+    <None Remove="tests\**\*" />
     <Reference Include="BepInEx">
       <HintPath>$(NuclearOptionDir)\BepInEx\core\BepInEx.dll</HintPath>
       <Private>False</Private>
@@ -62,6 +66,10 @@
       <Private>False</Private>
     </Reference>
 
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>$(NuclearOptionDir)\NuclearOption_Data\Managed\Newtonsoft.Json.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
     <Reference Include="Mirage">
       <HintPath>$(NuclearOptionDir)\NuclearOption_Data\Managed\Mirage.dll</HintPath>
       <Private>False</Private>
