@@ -3,9 +3,9 @@
 A Game Master/Free Camera utility mod for Nuclear Option (formerly known as Zeus Mod). Horus allows the host or local player to spawn aircraft, vehicles, ships, and buildings in real time.
 
 > [!NOTE]
-> **Horus Starter 1.4.4** for Nuclear Option 0.35, based on v1.4.3. We reproduced a placement failure with the original v1.4.3 binary in a local test on Steam build 27525286. The original report did not identify the Horus build or the exact game version.
+> **Horus Starter 1.4.5** for Nuclear Option 0.35 adds automatic faction skins and compatible aircraft presets to the v1.4.4 stable line. Use **Place → Aircraft loadout, skin & pilot** to override the new defaults.
 
-Check `BepInEx/LogOutput.log` for **Horus Mod v1.4.4 (local.3)**. See [validation and coverage limits](docs/validation-1.4.4.md). Run `dotnet run --project tests/HorusLogicTests/HorusLogicTests.csproj -c Release` for the offline regression suite.
+Check `BepInEx/LogOutput.log` for **Horus Mod v1.4.5**. See [validation and coverage limits](docs/validation-1.4.5.md) for test commands and manual checks.
 
 Build with the .NET 8 SDK and BepInEx 5 installed in the game directory. Set `$game` to that directory. Run `dotnet build HorusMod.csproj -c Release "-p:NuclearOptionDir=$game" -p:SkipPluginCopy=true` to build without installing. The project targets .NET Framework 4.7.2 for the Unity 6 game references.
 
@@ -47,7 +47,7 @@ Run `./tests/VerifyGameBindings.ps1 -GameDir $game -Plugin ./bin/Release/net472/
 ## Installation
 1. Close Nuclear Option and back up the existing plugins and configuration outside the game folder.
 2. Use [BepInEx 5](https://github.com/BepInEx/BepInEx) for Windows x64. Keep one Horus DLL. Move previous Horus or Zeus versions outside the entire plugin tree.
-3. Extract the `BepInEx` folder from `Horus_Mod_Starter_v1.4.4.zip` into the game folder. Check `BepInEx/plugins/HorusMod/HorusMod.dll` against its adjacent `SHA256SUMS.txt`.
+3. Extract the `BepInEx` folder from `Horus_Mod_Starter_v1.4.5.zip` into the game folder. Check `BepInEx/plugins/HorusMod/HorusMod.dll` against its adjacent `SHA256SUMS.txt`.
 
 ## Controls
 | Control | Action |
@@ -77,7 +77,13 @@ Open **Place → Placement** to adjust the ghost preview, altitude, yaw, ground 
 
 ### Aircraft Loadouts, Liveries, and Hardpoints
 
-Use **Place → Next Aircraft Spawn** for the next aircraft and **Manage → Selected Aircraft Loadout & Skin** to edit compatible aircraft already in the mission. Each target keeps its own draft.
+Press **F9**, arm an aircraft in **AIR** and choose a faction. Expand **Place → Aircraft loadout, skin & pilot**. The starting choices are **Faction random** and **Random standard**. Each new aircraft gets a separate draw. Repeats are possible.
+
+**Skin** uses the model's built-in list. **Faction random** draws only from exact faction matches. **Faction first** uses the first match. **Specific** lets you pick any listed skin, including index 0. **Game default (0)** requests the original first skin. If no faction match exists, Horus reports the fallback and prefers an unassigned skin before the game default. The default can belong to a different faction.
+
+**Loadout** offers the following choices.
+
+- **Random standard** draws one complete enabled native preset with its fuel. Horus rechecks the model's advertised mounts, conflicts, mission and HQ limits. Automatic draws exclude nuclear weapons and loaded cargo. If no preset qualifies, Horus reports the fallback and tries a validated safe default, then empty weapon stations. It blocks spawning if a safe loadout cannot be built. A neutral aircraft without an HQ skips the preset draw.
 
 - **Default** uses a fresh copy of the native default loadout.
 - **Standard Preset** uses a preset exposed by `AircraftParameters.StandardLoadouts`.
@@ -85,6 +91,10 @@ Use **Place → Next Aircraft Spawn** for the next aircraft and **Manage → Sel
 - **Horus Saved Preset** loads a named preset from `BepInEx/config/HorusMod/aircraft_loadouts.json`.
 - **Copy Current Aircraft** starts from the selected aircraft's installed loadout.
 - **Custom Hardpoints** lets you choose a compatible weapon for each native `HardpointSet`.
+
+Selections are separate per model for the current mission. **Use skin and loadout in groups** and **Use skin and loadout in RTS factories** opt that model into your choices. Otherwise group members and factory aircraft use the two automatic modes. The actual unit HQ governs each spawn. Factory pilots retain their normal skill. These switches are independent of saved factories and named weapon presets.
+
+Use **Manage → Selected Aircraft Loadout & Skin** to change an existing aircraft. Skin and loadout are separate actions. A failed automatic loadout leaves current equipment in place. Duplication and redo reuse the concrete skin and loadout instead of rolling again.
 
 One hardpoint entry may represent a symmetric pair of pylons. Manual and saved choices use the mounts advertised by each `HardpointSet`. Horus checks exclusions, HQ and event restrictions, and nuclear escalation rules. Native presets and session data may include hidden mounts that appear as read-only choices. Compatible mod aircraft can use the editor even without standard presets.
 
@@ -197,7 +207,7 @@ Choose the unit or group in **Place**, open the map with **M** and left-click th
 
 ## Compatibility
 
-Compatibility checks cover the [documented cases](docs/validation-1.4.4.md) on Free Flight – Heartland. We have not tested NOMM/NOMNOM installation, other maps or every unit, loadout, control mapping or factory preset.
+Compatibility checks cover the [documented cases](docs/validation-1.4.5.md) on Free Flight – Heartland. We have not tested NOMM/NOMNOM installation, other maps or every unit, loadout, control mapping or factory preset.
 
 ## Credits
 Original Zeus Mod concept. Re-branded and updated for GitHub release.

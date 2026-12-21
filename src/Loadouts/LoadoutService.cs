@@ -392,6 +392,61 @@ namespace HorusMod.Loadouts
             return result;
         }
 
+        // Native AI chooses a complete preset, including its fuel. Never assemble
+        // unrelated pylons or silently discard cargo when rolling weapons.
+        public static IReadOnlyList<LoadoutDraft> GetAutomaticPresets(AircraftDefinition definition, FactionHQ hq)
+        {
+            var choices = new List<LoadoutDraft>();
+            StandardLoadout[] presets = definition?.aircraftParameters?.StandardLoadouts;
+            if (hq == null || presets == null ||
+                !TryGetWeaponManager(definition, out WeaponManager manager, out _)) return choices;
+
+            for (int i = 0; i < presets.Length; i++)
+            {
+                StandardLoadout preset = presets[i];
+                if (preset == null || preset.disabled || !SafeForAutomation(preset.loadout, preset.FuelRatio)) continue;
+                if (!TryCreateStandardDraft(definition, i, out LoadoutDraft draft, out _)) continue;
+                // Resolve includes Loadout.AllowedByHQ, mission limits, preclusions and
+                // the normal network checks. Also verify the native objects: two
+                // different mounts may share a key in modded content.
+                LoadoutApplyResult result = Resolve(definition, manager, hq, draft);
+                if (result.Success && SameMounts(preset.loadout, result.ResolvedLoadout) &&
+                    AdvertisedOnHardpoints(preset.loadout, manager.hardpointSets)) choices.Add(draft);
+            }
+            return choices;
+        }
+
+        private static bool AdvertisedOnHardpoints(Loadout loadout, HardpointSet[] sets)
+        {
+            for (int i = 0; i < loadout.mounts.Count; i++)
+            {
+                WeaponMount mount = loadout.mounts[i].WeaponMount;
+                if (sets[i] == null || (mount != null && sets[i].weaponOptions?.Contains(mount) != true)) return false;
+            }
+            return true;
+        }
+
+        internal static bool SafeForAutomation(Loadout loadout, float fuel)
+        {
+            if (loadout == null || loadout.mounts.Count == 0 || loadout.mounts.Count > Loadout.MAX_MOUNTS ||
+                !(fuel >= 0f && fuel <= 1f)) return false;
+            foreach (Loadout.Mount entry in loadout.mounts)
+            {
+                WeaponMount mount = entry.WeaponMount;
+                if (entry.CargoLoad?.CarriedUnits?.Count > 0 || (mount != null &&
+                    (string.IsNullOrWhiteSpace(mount.jsonKey) || mount.info?.nuclear == true))) return false;
+            }
+            return true;
+        }
+
+        internal static bool SameMounts(Loadout original, Loadout resolved)
+        {
+            if (original == null || resolved == null || original.mounts.Count != resolved.mounts.Count) return false;
+            for (int i = 0; i < original.mounts.Count; i++)
+                if (original.mounts[i].WeaponMount != resolved.mounts[i].WeaponMount) return false;
+            return true;
+        }
+
         public static LoadoutApplyResult ResolveDefaultForSpawn(
             AircraftDefinition definition,
             FactionHQ hq)
@@ -413,12 +468,12 @@ namespace HorusMod.Loadouts
             AircraftDefinition definition,
             FactionHQ hq)
         {
-            IReadOnlyList<LoadoutDraft> valid = GetValidStandardDrafts(definition, hq);
+            IReadOnlyList<LoadoutDraft> valid = GetAutomaticPresets(definition, hq);
             if (valid.Count == 0)
             {
                 return LoadoutApplyResult.Fail(
                     LoadoutApplyStatus.ValidationFailed,
-                    "This aircraft has no valid standard loadout for the selected faction/HQ.");
+                    "No eligible automatic preset for this aircraft and HQ.");
             }
 
             return ResolveForSpawn(definition, hq, valid[UnityEngine.Random.Range(0, valid.Count)]);

@@ -26,7 +26,7 @@ namespace HorusMod.Core
         private static readonly string[] gridLabels = { "1m", "5m", "10m", "25m", "50m", "100m" };
         private static readonly string[] rotationLabels = { "1°", "5°", "15°", "45°", "90°" };
         private static readonly string[] deleteLabels = { "25m", "50m", "100m" };
-        private static readonly string[] liveryModeNames = { "Default", "Faction Default", "Random", "Specific" };
+        private static readonly string[] liveryModeNames = { "Game default (0)", "Faction first", "Faction random", "Specific" };
         private static readonly string[] loadoutModeNames = { "Default", "Standard Preset", "Random Standard Preset" };
         private static readonly LoadoutSourceKind[] loadoutSourceKinds =
         {
@@ -719,39 +719,44 @@ namespace HorusMod.Core
             AircraftEditorUiState state = GetAircraftEditorState(definition, manage: false);
             if (Event.current.type == EventType.Layout) ApplyPendingPresetAction(definition, state);
             GUILayout.Label("NEXT AIRCRAFT SPAWN", HorusTheme.TitleText);
-            GUILayout.Label("State is stored separately for each aircraft model.", HorusTheme.LabelMuted);
-            DrawLoadoutSourceEditor(definition, GetHQSafe(selectedFactionIndex), state, FindSelectedAircraft(definition));
-            DrawHardpointAndPresetEditor(definition, GetHQSafe(selectedFactionIndex), state);
+            FactionHQ hq = GetHQSafe(selectedFactionIndex);
+            Aircraft copySource = FindSelectedAircraft(definition);
+            if (Event.current.type == EventType.Layout) PrepareAircraftEditor(definition, hq, state, copySource);
+            GUILayout.Label("Per model, this mission. Each aircraft gets its own roll.", HorusTheme.LabelMuted);
 
             AircraftParameters parameters = definition.aircraftParameters;
             if (parameters?.liveries != null && parameters.liveries.Count > 0)
             {
                 GUILayout.Space(5f);
-                GUILayout.Label("Livery source");
-                if (Event.current.type == EventType.Layout && state.PendingLiveryMode >= 0)
-                {
-                    state.LiveryMode = (AircraftLiveryMode)state.PendingLiveryMode;
-                    state.PendingLiveryMode = -1;
-                }
+                GUILayout.Label($"Built-in skin / {hq?.faction?.factionName ?? "no faction"}");
                 int liveryMode = GUILayout.SelectionGrid((int)state.LiveryMode, liveryModeNames, 2);
                 if (liveryMode != (int)state.LiveryMode) state.PendingLiveryMode = liveryMode;
                 if (state.LiveryMode == AircraftLiveryMode.Specific)
                 {
                     string[] names = GetLiveryNames(parameters);
-                    state.LiveryIndex = Mathf.Clamp(state.LiveryIndex, 0, names.Length - 1);
                     state.LiveryIndex = GUILayout.SelectionGrid(state.LiveryIndex, names, 1);
                 }
+                AircraftLiverySelection preview = AircraftSpawnPlan.SelectLivery(parameters,
+                    hq, state.LiveryMode, state.LiveryIndex, preview: true);
+                if (parameters.liveries.Exists(skin => skin == null))
+                    GUILayout.Label("Spawn blocked. A built-in skin entry is missing.", HorusTheme.LabelWrap);
+                else if (preview.Warning != null) GUILayout.Label(preview.Warning, HorusTheme.LabelWrap);
+                else if (state.LiveryMode == AircraftLiveryMode.Random)
+                    GUILayout.Label($"Matching faction skins: {preview.Matches}", HorusTheme.LabelMuted);
+                else
+                    GUILayout.Label("Skin: " + LiveryName(parameters, preview.Index), HorusTheme.LabelMuted);
             }
-            else
-            {
-                state.LiveryMode = AircraftLiveryMode.Default;
-                GUILayout.Label("This aircraft exposes no alternate liveries.", HorusTheme.LabelMuted);
-            }
+            else GUILayout.Label("No built-in skins. Using game default.", HorusTheme.LabelWrap);
+
+            DrawLoadoutSourceEditor(definition, hq, state, copySource);
+            DrawHardpointAndPresetEditor(definition, hq, state);
 
             GUILayout.Space(5f);
             GUILayout.Label($"Pilot skill: {state.Skill:P0}");
             state.Skill = GUILayout.HorizontalSlider(state.Skill, 0f, 1f);
-            state.ApplyToGroups = GUILayout.Toggle(state.ApplyToGroups, " Apply aircraft customization to group spawns");
+            state.ApplyToGroups = GUILayout.Toggle(state.ApplyToGroups, " Use skin and loadout in groups");
+            state.ApplyToFactories = GUILayout.Toggle(state.ApplyToFactories, " Use skin and loadout in RTS factories");
+            GUILayout.Label("Unchecked: faction random + random standard. Each uses its own HQ.", HorusTheme.LabelWrap);
             if (!string.IsNullOrEmpty(state.Status)) GUILayout.Label(state.Status, HorusTheme.LabelMuted);
         }
 
@@ -806,6 +811,7 @@ namespace HorusMod.Core
             GUILayout.Space(8f);
             GUILayout.Label("SELECTED AIRCRAFT LOADOUT & SKIN", HorusTheme.TitleText);
             GUILayout.Label($"Editing {WorldSelection.Count} aircraft of the same model.", HorusTheme.LabelMuted);
+            if (Event.current.type == EventType.Layout) PrepareAircraftEditor(definition, first.NetworkHQ, state, first);
             DrawLoadoutSourceEditor(definition, first.NetworkHQ, state, first);
             DrawHardpointAndPresetEditor(definition, first.NetworkHQ, state);
 
@@ -936,16 +942,35 @@ namespace HorusMod.Core
             return true;
         }
 
-        private void DrawLoadoutSourceEditor(AircraftDefinition definition, FactionHQ hq, AircraftEditorUiState state, Aircraft copySource)
+        // Resolve pending input at the start of Layout, before calculating any
+        // control bounds. Preview counts are advisory. Spawning revalidates.
+        private void PrepareAircraftEditor(AircraftDefinition definition, FactionHQ hq,
+            AircraftEditorUiState state, Aircraft copySource)
         {
-            GUILayout.Space(5f);
-            GUILayout.Label("Loadout source");
-            if (Event.current.type == EventType.Layout && state.PendingLoadoutSourceIndex >= 0)
+            if (state.PendingLiveryMode >= 0)
+            {
+                state.LiveryMode = (AircraftLiveryMode)state.PendingLiveryMode;
+                state.PendingLiveryMode = -1;
+            }
+            if (state.PendingLoadoutSourceIndex >= 0)
             {
                 int pending = Mathf.Clamp(state.PendingLoadoutSourceIndex, 0, loadoutSourceKinds.Length - 1);
                 state.PendingLoadoutSourceIndex = -1;
                 SelectLoadoutSource(definition, hq, state, loadoutSourceKinds[pending], copySource);
             }
+            if (state.LoadoutSource == LoadoutSourceKind.RandomStandardPreset &&
+                (state.PreviewHQ != hq || state.AutomaticCount < 0 || Time.unscaledTime >= state.RefreshPreviewAt))
+            {
+                state.PreviewHQ = hq;
+                state.AutomaticCount = HorusLoadoutService.GetAutomaticPresets(definition, hq).Count;
+                state.RefreshPreviewAt = Time.unscaledTime + 1f;
+            }
+        }
+
+        private void DrawLoadoutSourceEditor(AircraftDefinition definition, FactionHQ hq, AircraftEditorUiState state, Aircraft copySource)
+        {
+            GUILayout.Space(5f);
+            GUILayout.Label("Loadout source");
             int sourceIndex = SourceIndex(state.LoadoutSource);
             int nextSourceIndex = GUILayout.SelectionGrid(sourceIndex, loadoutSourceNames, 2);
             if (nextSourceIndex != sourceIndex)
@@ -1110,12 +1135,9 @@ namespace HorusMod.Core
                     if (standards.Count == 0) state.Status = "No valid standard presets are exposed.";
                     break;
                 case LoadoutSourceKind.RandomStandardPreset:
-                    IReadOnlyList<LoadoutDraft> randomCandidates = HorusLoadoutService.GetValidStandardDrafts(definition, hq);
-                    state.Draft = randomCandidates.Count > 0
-                        ? randomCandidates[UnityEngine.Random.Range(0, randomCandidates.Count)].Clone()
-                        : HorusLoadoutService.CreateDefaultDraft(definition);
-                    if (state.Draft != null) state.Draft.Source = LoadoutSourceKind.RandomStandardPreset;
-                    if (randomCandidates.Count == 0) state.Status = "No valid standard presets are exposed.";
+                    // Do not draw from the game's RNG while browsing the editor.
+                    state.Draft = HorusLoadoutService.CreateDefaultDraft(definition);
+                    state.AutomaticCount = -1;
                     break;
                 case LoadoutSourceKind.CurrentSession:
                     if (!HorusLoadoutService.TryCreateSessionDraft(definition, out state.Draft, out string sessionError))
@@ -1161,6 +1183,14 @@ namespace HorusMod.Core
 
         private void DrawHardpointAndPresetEditor(AircraftDefinition definition, FactionHQ hq, AircraftEditorUiState state)
         {
+            if (state.LoadoutSource == LoadoutSourceKind.RandomStandardPreset)
+            {
+                GUILayout.Label(state.AutomaticCount > 0
+                    ? $"Eligible presets: {state.AutomaticCount}. Full presets with fuel at spawn. No nuclear weapons or loaded cargo."
+                    : "No eligible preset. Spawn uses a safe default or empty mounts. Apply keeps the current loadout.",
+                    HorusTheme.LabelWrap);
+                return;
+            }
             if (state.Draft == null)
             {
                 GUILayout.Label("No loadout data is available for this source.", HorusTheme.LabelMuted);
@@ -1198,12 +1228,9 @@ namespace HorusMod.Core
                 }
             }
 
-            if (state.LoadoutSource != LoadoutSourceKind.RandomStandardPreset)
-                DrawLoadoutValidationPreview(definition, hq, state.Draft);
+            DrawLoadoutValidationPreview(definition, hq, state.Draft);
 
             GUILayout.Space(5f);
-            if (state.LoadoutSource == LoadoutSourceKind.RandomStandardPreset)
-                GUILayout.Label("Random is resolved independently at spawn. Choose Custom Hardpoints before saving a deterministic preset.", HorusTheme.LabelMuted);
             bool ambiguousAircraftKey = UnitCatalog.FindAll(definition.jsonKey).Count > 1;
             if (ambiguousAircraftKey)
                 GUILayout.Label("Duplicate aircraft jsonKey: named preset writes are disabled because the persistent key is ambiguous.", HorusTheme.LabelMuted);
@@ -1211,10 +1238,10 @@ namespace HorusMod.Core
             state.PresetName = GUILayout.TextField(state.PresetName ?? "New preset");
             GUILayout.BeginHorizontal();
             bool previous = GUI.enabled;
-            GUI.enabled = previous && !ambiguousAircraftKey && state.LoadoutSource != LoadoutSourceKind.RandomStandardPreset;
+            GUI.enabled = previous && !ambiguousAircraftKey;
             if (GUILayout.Button("Save as new"))
                 QueuePresetAction(state, PresetUiAction.SaveNew);
-            GUI.enabled = previous && !ambiguousAircraftKey && state.LoadoutSource != LoadoutSourceKind.RandomStandardPreset &&
+            GUI.enabled = previous && !ambiguousAircraftKey &&
                 !string.IsNullOrWhiteSpace(state.SavedPresetId);
             if (GUILayout.Button("Update selected"))
                 QueuePresetAction(state, PresetUiAction.Update);
@@ -1412,12 +1439,20 @@ namespace HorusMod.Core
             return 0;
         }
 
+        private static string LiveryName(AircraftParameters parameters, int index)
+        {
+            var skin = parameters.liveries[index];
+            if (skin == null) return $"Unavailable ({index})";
+            string title = string.IsNullOrWhiteSpace(skin.name) ? $"Livery {index}" : skin.name;
+            return $"{title} [{skin.faction?.factionName ?? "unassigned"}]";
+        }
+
         private static string[] GetLiveryNames(AircraftParameters parameters)
         {
             int count = parameters?.liveries?.Count ?? 0;
             var names = new string[count];
             for (int i = 0; i < count; i++)
-                names[i] = string.IsNullOrWhiteSpace(parameters.liveries[i].name) ? "Livery " + (i + 1) : parameters.liveries[i].name;
+                names[i] = LiveryName(parameters, i);
             return names;
         }
 
@@ -1428,6 +1463,8 @@ namespace HorusMod.Core
                 LoadoutApplyResult random = HorusLoadoutService.ResolveRandomStandardForSpawn(aircraft.definition, aircraft.NetworkHQ);
                 return random.Success ? HorusLoadoutService.ApplyToAircraft(aircraft, random.ResolvedLoadout) : random;
             }
+            if (state.Draft?.Source != state.LoadoutSource)
+                return LoadoutApplyResult.Fail(LoadoutApplyStatus.InvalidArgument, "Selection unavailable. Loadout unchanged.");
             return HorusUnitEditor.TrySetLoadout(aircraft, state.Draft);
         }
 

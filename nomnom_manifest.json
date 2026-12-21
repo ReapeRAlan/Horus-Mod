@@ -13,8 +13,8 @@
   "autoUpdateArtifacts": false,
   "artifacts": [
     {
-      "version": "1.4.4",
-      "artifactUrl": "https://github.com/ReapeRAlan/Horus-Mod/releases/download/v1.4.4/Horus_Mod_Starter_v1.4.4.zip"
+      "version": "1.4.5",
+      "artifactUrl": "https://github.com/ReapeRAlan/Horus-Mod/releases/download/v1.4.5/Horus_Mod_Starter_v1.4.5.zip"
     }
   ]
 }

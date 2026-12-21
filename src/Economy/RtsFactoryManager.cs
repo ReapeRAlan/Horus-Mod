@@ -768,9 +768,6 @@ namespace HorusMod.Economy
                 Aircraft prefabAircraft = def.unitPrefab != null ? def.unitPrefab.GetComponent<Aircraft>() : null;
                 AircraftDefinition effectiveAircraftDefinition = def as AircraftDefinition ??
                     prefabAircraft?.definition as AircraftDefinition;
-                float defaultFuel = effectiveAircraftDefinition?.aircraftParameters != null
-                    ? Mathf.Clamp01(effectiveAircraftDefinition.aircraftParameters.DefaultFuelLevel)
-                    : 1f;
                 var request = new HorusSpawnRequest
                 {
                     Definition = def,
@@ -778,16 +775,7 @@ namespace HorusMod.Economy
                     Rotation = spawnRot,
                     HQ = hq,
                     UniqueName = uniqueName,
-                    Aircraft = new AircraftSpawnOptions
-                    {
-                        // The authoritative spawn service resolves and validates a
-                        // fresh default (or a dimensioned empty fallback) before the
-                        // native network spawn.
-                        Loadout = null,
-                        FuelRatio = defaultFuel,
-                        Skill = 1f,
-                        Bravery = 0.5f
-                    }
+                    Aircraft = HorusManager.Instance.FactoryAircraftOptions(effectiveAircraftDefinition)
                 };
                 if (!HorusManager.Instance.TryAuthorizeSpawnRequest(request, false, out string authorizationError))
                 {

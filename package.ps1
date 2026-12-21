@@ -12,7 +12,7 @@ $name = "Horus_Mod_Starter_v$version.zip"
 $url = "https://github.com/ReapeRAlan/Horus-Mod/releases/download/v$version/$name"
 if ($metadata.autoUpdateArtifacts -or $metadata.artifacts.Count -ne 1 -or
     $artifact.version -ne $build.Split('+')[0] -or $dll.VersionInfo.FileVersion -ne "$($artifact.version).0" -or
-    $artifact.artifactUrl -cne $url -or $build -cne '1.4.4+local.3') {
+    $artifact.artifactUrl -cne $url -or $build -cne '1.4.5') {
     throw 'Build and package manifest disagree. Check the Release DLL and nomnom_manifest.json.'
 }
 $source = git -C $PSScriptRoot rev-parse --verify HEAD
@@ -31,7 +31,7 @@ try {
         $writer = [IO.StreamWriter]::new($zip.CreateEntry($plugin + 'SHA256SUMS.txt').Open(), [Text.Encoding]::ASCII)
         try { $writer.WriteLine("$hash  HorusMod.dll") } finally { $writer.Dispose() }
         foreach ($relative in 'README.md','LICENSE','CHANGELOG.md','nomnom_manifest.json',
-                 'docs/validation-1.4.4.md') {
+                 "docs/validation-$version.md") {
             [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Join-Path $PSScriptRoot $relative), $relative)
         }
     } finally { $zip.Dispose() }

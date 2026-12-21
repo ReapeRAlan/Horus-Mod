@@ -1,6 +1,14 @@
-# Horus Mod Starter v1.4.4 walkthrough
+# Horus Mod Starter v1.4.5 walkthrough
 
-See the [validation matrix](docs/validation-1.4.4.md) for test coverage and known limits.
+See the [validation matrix](docs/validation-1.4.5.md) for test coverage and known limits.
+
+## Aircraft
+
+1. In Free Flight – Heartland, open Horus with `F9`. Pick a faction and an aircraft from **AIR**.
+2. Expand **Place → Aircraft loadout, skin & pilot**. Check the matching skin count and eligible preset count. **Faction random** and **Random standard** are selected initially.
+3. Place several aircraft at altitude. Inspect the skin in the world. Select one and use **Manage → Copy current aircraft** to inspect the installed mounts.
+4. To choose exactly, use **Specific** and **Standard preset** in **Place**. Pick a row in each list. Choose **Game default (0)** and **Default** for the old starting behavior.
+5. Enable the separate group or RTS factory switch if that model should use the same choices there. Each new aircraft uses its own HQ. Repeat for other models.
 
 ## RTS Commander Mode
 

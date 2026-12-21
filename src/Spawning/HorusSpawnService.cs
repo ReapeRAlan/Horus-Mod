@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using HorusMod.Loadouts;
 using HorusMod.Data;
 using HorusMod.Logging;
+using HorusMod.Placement;
+using HorusMod.UI;
 using HorusMod.Networking;
 using NuclearOption.SavedMission;
 using UnityEngine;
@@ -30,6 +32,17 @@ namespace HorusMod.Spawning
         public float Skill = 0.5f;
         public float Bravery = 0.575f;
 
+        public string Fallback { get; internal set; }
+        internal AircraftSpawnPlan Plan;
+
+        internal static AircraftSpawnOptions ForSpawn(PlacementOptions choices = null,
+            float skill = 0.5f, float bravery = 0.575f) => new AircraftSpawnOptions
+        {
+            Plan = new AircraftSpawnPlan(choices),
+            Skill = skill,
+            Bravery = bravery
+        };
+
         public AircraftSpawnOptions Clone()
         {
             return new AircraftSpawnOptions
@@ -37,6 +50,8 @@ namespace HorusMod.Spawning
                 Loadout = HorusLoadoutService.CloneLoadout(Loadout),
                 FuelRatio = Mathf.Clamp01(FuelRatio),
                 Livery = Livery,
+                Plan = Plan,
+                Fallback = Fallback,
                 Skill = Mathf.Clamp01(Skill),
                 Bravery = Mathf.Clamp01(Bravery)
             };
@@ -369,6 +384,14 @@ namespace HorusMod.Spawning
                 if (spawnedRb != null) spawnedRb.position = correctedLocalPosition;
                 spawned.transform.position = correctedLocalPosition;
 
+                if (spawned is Aircraft && !string.IsNullOrEmpty(request.Aircraft?.Fallback))
+                {
+                    string notice = $"{request.Definition.unitName}: {request.Aircraft.Fallback}";
+                    HorusLog.Warning("Spawn", notice);
+                    // Production can run without GameplayUI. Never let a HUD
+                    // notification turn a successful native spawn into a failure.
+                    HorusToasts.Show(notice, gameMessage: false);
+                }
                 return HorusSpawnResult.Ok(spawned, request);
             }
             catch (Exception ex)
@@ -384,8 +407,7 @@ namespace HorusMod.Spawning
             out AircraftSpawnOptions prepared,
             out string error)
         {
-            bool callerSuppliedOptions = request.Aircraft != null;
-            prepared = request.Aircraft?.Clone() ?? new AircraftSpawnOptions();
+            prepared = request.Aircraft?.Clone() ?? AircraftSpawnOptions.ForSpawn();
             error = null;
 
             WeaponManager weaponManager = prefabAircraft.weaponManager ??
@@ -398,6 +420,11 @@ namespace HorusMod.Spawning
             }
 
             int hardpointCount = hardpointSets.Length;
+            if (hardpointCount > Loadout.MAX_MOUNTS)
+            {
+                error = $"Aircraft exceeds the native limit of {Loadout.MAX_MOUNTS} weapon sets.";
+                return false;
+            }
             if (hardpointCount == 0)
             {
                 // Aircraft.Start replaces a zero-length loadout after the initial
@@ -410,8 +437,24 @@ namespace HorusMod.Spawning
                 prefabAircraft.definition as AircraftDefinition;
             if (effectiveDefinition != null)
             {
+                if (effectiveDefinition.aircraftParameters?.liveries?.Exists(skin => skin == null) == true)
+                {
+                    error = "Aircraft has a broken built-in skin list.";
+                    return false;
+                }
                 LoadoutApplyResult resolved;
-                if (prepared.Loadout != null)
+                if (prepared.Plan != null && prepared.Loadout == null)
+                {
+                    resolved = prepared.Plan.Resolve(effectiveDefinition, request.HQ, hardpointCount, prepared);
+                    if (!resolved.Success)
+                    {
+                        error = "No safe aircraft loadout: " + resolved.Message;
+                        return false;
+                    }
+                    prepared.FuelRatio = resolved.FuelRatio;
+                    prepared.Loadout = resolved.ResolvedLoadout;
+                }
+                else if (prepared.Loadout != null)
                 {
                     if (prepared.Loadout.mounts.Count != hardpointCount)
                     {
@@ -421,7 +464,15 @@ namespace HorusMod.Spawning
 
                     var mountKeys = new string[hardpointCount];
                     for (int i = 0; i < hardpointCount; i++)
-                        mountKeys[i] = HorusLoadoutService.MountKey(prepared.Loadout.mounts[i]);
+                    {
+                        var mount = prepared.Loadout.mounts[i];
+                        if (mount.CargoLoad?.CarriedUnits?.Count > Loadout.MAX_CARGO_UNITS)
+                        {
+                            error = "Supplied cargo exceeds the native unit limit.";
+                            return false;
+                        }
+                        mountKeys[i] = HorusLoadoutService.MountKey(mount);
+                    }
                     var draft = new LoadoutDraft(
                         effectiveDefinition.jsonKey,
                         LoadoutSourceKind.CopyCurrentAircraft,
@@ -431,11 +482,12 @@ namespace HorusMod.Spawning
                         "spawn-request",
                         "Spawn request");
                     resolved = HorusLoadoutService.ResolveForSpawn(effectiveDefinition, request.HQ, draft);
-                    if (!resolved.Success)
+                    if (!resolved.Success || !HorusLoadoutService.SameMounts(prepared.Loadout, resolved.ResolvedLoadout))
                     {
-                        error = "Supplied loadout is invalid: " + resolved.Message;
+                        error = resolved.Success ? "Supplied mount identity changed." : "Supplied loadout is invalid: " + resolved.Message;
                         return false;
                     }
+                    // Keep the already-cloned native snapshot, including cargo manifests.
                 }
                 else
                 {
@@ -461,10 +513,8 @@ namespace HorusMod.Spawning
                         error = "No safe pre-network loadout could be resolved: " + resolved.Message;
                         return false;
                     }
-                    if (!callerSuppliedOptions) prepared.FuelRatio = resolved.FuelRatio;
+                    prepared.Loadout = resolved.ResolvedLoadout;
                 }
-
-                prepared.Loadout = HorusLoadoutService.CloneLoadout(resolved.ResolvedLoadout);
             }
             else
             {
@@ -481,6 +531,7 @@ namespace HorusMod.Spawning
                 var empty = new Loadout();
                 for (int i = 0; i < hardpointCount; i++) empty.mounts.Add(Loadout.Mount.Empty);
                 prepared.Loadout = empty;
+                prepared.Fallback = "No aircraft definition. Using game skin and empty hardpoints.";
             }
 
             if (prepared.Loadout == null || prepared.Loadout.mounts.Count != hardpointCount)
@@ -489,6 +540,7 @@ namespace HorusMod.Spawning
                 return false;
             }
 
+            prepared.Plan = null;
             prepared.Loadout = HorusLoadoutService.CloneLoadout(prepared.Loadout);
             prepared.FuelRatio = Mathf.Clamp01(prepared.FuelRatio);
             prepared.Skill = Mathf.Clamp01(prepared.Skill);

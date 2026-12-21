@@ -115,7 +115,6 @@ namespace HorusMod.Core
         private float lastPerformanceCleanupTime = 0f;
 
         // Aircraft Customization (Patch 0.33.4)
-        public enum AircraftLiveryMode { Default = 0, FactionDefault = 1, Random = 2, Specific = 3 }
         public enum AircraftLoadoutMode { Default = 0, StandardPreset = 1, RandomStandardPreset = 2 }
 
         private enum PresetUiAction { None, SaveNew, Update, Rename, Duplicate, Delete, Reload }
@@ -131,6 +130,10 @@ namespace HorusMod.Core
             public string PresetName = "New preset";
             public float Skill = 0.5f;
             public bool ApplyToGroups;
+            public bool ApplyToFactories;
+            public FactionHQ PreviewHQ;
+            public int AutomaticCount = -1;
+            public float RefreshPreviewAt;
             public bool MirrorSymmetry;
             public bool ShowHardpoints;
             public int PendingLoadoutSourceIndex = -1;
@@ -280,6 +283,8 @@ namespace HorusMod.Core
             {
                 state = new AircraftEditorUiState
                 {
+                    LiveryMode = manage ? AircraftLiveryMode.Default : AircraftLiveryMode.Random,
+                    LoadoutSource = manage ? LoadoutSourceKind.Default : LoadoutSourceKind.RandomStandardPreset,
                     Draft = HorusLoadoutService.CreateDefaultDraft(definition)
                 };
                 states.Add(key, state);
@@ -1669,54 +1674,25 @@ namespace HorusMod.Core
 
             try
             {
-                // 1. Livery Application
-                AircraftLiveryMode liveryMode = (AircraftLiveryMode)options.AircraftLiveryMode;
-                if (liveryMode != AircraftLiveryMode.Default && acParams.liveries != null && acParams.liveries.Count > 0)
+                // Legacy callers editing a live unit use the same eligible sets.
+                // Never apply a spawn fallback over a working live selection.
+                var mode = (AircraftLiveryMode)options.AircraftLiveryMode;
+                if (mode != AircraftLiveryMode.Default)
                 {
-                    int targetLiveryIndex = 0;
-                    switch (liveryMode)
-                    {
-                        case AircraftLiveryMode.FactionDefault:
-                            targetLiveryIndex = acParams.GetFirstLiveryForFaction(hq != null ? hq.faction : null);
-                            break;
-                        case AircraftLiveryMode.Random:
-                            targetLiveryIndex = acParams.GetRandomLiveryForFaction(hq != null ? hq.faction : null);
-                            break;
-                        case AircraftLiveryMode.Specific:
-                            if (options.SelectedLiveryIndex >= 0 && options.SelectedLiveryIndex < acParams.liveries.Count)
-                                targetLiveryIndex = options.SelectedLiveryIndex;
-                            break;
-                    }
-
-                    aircraft.SetLiveryKey(new LiveryKey(targetLiveryIndex), true);
-                    HorusLog.Verbose("UnitEditor", $"Applied livery index {targetLiveryIndex} to {aircraft.unitName}.");
+                    var skin = AircraftSpawnPlan.SelectLivery(acParams, hq, mode, options.SelectedLiveryIndex);
+                    if (skin.Warning == null) HorusUnitEditor.TrySetLivery(aircraft, skin.Index);
+                    else HorusToasts.Show("Skin unchanged. No matching livery.");
                 }
 
-                // 2. Standard Loadout Preset Application
-                AircraftLoadoutMode loadoutMode = (AircraftLoadoutMode)options.AircraftLoadoutMode;
-                if (loadoutMode != AircraftLoadoutMode.Default && acParams.StandardLoadouts != null && acParams.StandardLoadouts.Length > 0)
+                var source = options.AircraftLoadoutSource;
+                if (source == LoadoutSourceKind.RandomStandardPreset)
                 {
-                    StandardLoadout selectedPreset = null;
-                    switch (loadoutMode)
-                    {
-                        case AircraftLoadoutMode.StandardPreset:
-                            if (options.SelectedLoadoutIndex >= 0 && options.SelectedLoadoutIndex < acParams.StandardLoadouts.Length)
-                                selectedPreset = acParams.StandardLoadouts[options.SelectedLoadoutIndex];
-                            break;
-                        case AircraftLoadoutMode.RandomStandardPreset:
-                            selectedPreset = acParams.GetRandomStandardLoadout(acDef, hq);
-                            break;
-                    }
-
-                    if (selectedPreset != null && selectedPreset.loadout != null)
-                    {
-                        LoadoutApplyResult applied = HorusLoadoutService.ApplyToAircraft(aircraft, selectedPreset.loadout);
-                        if (applied.Success)
-                            HorusLog.Verbose("UnitEditor", $"Applied standard loadout '{selectedPreset.Name}' to {aircraft.unitName}.");
-                        else
-                            HorusLog.Warning("UnitEditor", $"Could not apply standard loadout '{selectedPreset.Name}': {applied.Message}");
-                    }
+                    var roll = HorusLoadoutService.ResolveRandomStandardForSpawn(acDef, hq);
+                    if (roll.Success) HorusLoadoutService.ApplyToAircraft(aircraft, roll.ResolvedLoadout);
+                    else HorusToasts.Show(roll.Message);
                 }
+                else if (source != LoadoutSourceKind.Default && options.AircraftLoadoutDraft?.Source == source)
+                    HorusUnitEditor.TrySetLoadout(aircraft, options.AircraftLoadoutDraft);
 
                 // Skill is part of the same placement preset and is applied consistently
                 // to single aircraft and (when enabled) group aircraft.
@@ -2062,85 +2038,19 @@ namespace HorusMod.Core
             return list;
         }
 
-        private AircraftSpawnOptions BuildAircraftSpawnOptions(AircraftDefinition definition, FactionHQ hq, PlacementOptions options, bool applyRequestedCustomization)
+        internal AircraftSpawnOptions FactoryAircraftOptions(AircraftDefinition definition)
         {
-            AircraftParameters parameters = definition != null ? definition.aircraftParameters : null;
-            var result = new AircraftSpawnOptions
-            {
-                FuelRatio = parameters != null ? parameters.DefaultFuelLevel : 1f,
-                Skill = options != null ? options.Skill : 0.5f
-            };
-            result.Bravery = Mathf.Clamp01(result.Skill * 0.75f + 0.2f);
-
-            if (parameters == null) return result;
-
-            LoadoutApplyResult resolved;
-            LoadoutSourceKind source = applyRequestedCustomization && options != null
-                ? options.AircraftLoadoutSource
-                : LoadoutSourceKind.Default;
-            if (source == LoadoutSourceKind.RandomStandardPreset)
-                resolved = HorusLoadoutService.ResolveRandomStandardForSpawn(definition, hq);
-            else if (applyRequestedCustomization && options?.AircraftLoadoutDraft != null)
-                resolved = HorusLoadoutService.ResolveForSpawn(definition, hq, options.AircraftLoadoutDraft);
-            else
-                resolved = HorusLoadoutService.ResolveDefaultForSpawn(definition, hq);
-
-            if (!resolved.Success && source != LoadoutSourceKind.Default)
-            {
-                string rejectionSummary = SummarizeLoadoutIssues(resolved);
-                HorusLog.Warning("Loadouts", $"Requested loadout for '{definition.unitName}' was invalid: {resolved.Message}. Falling back to default.");
-                HorusToasts.Show($"'{definition.unitName}' spawned with the DEFAULT loadout: your configured one was rejected — {rejectionSummary}");
-                resolved = HorusLoadoutService.ResolveDefaultForSpawn(definition, hq);
-            }
-            if (!resolved.Success)
-            {
-                LoadoutApplyResult validStandard = HorusLoadoutService.ResolveRandomStandardForSpawn(definition, hq);
-                if (validStandard.Success) resolved = validStandard;
-            }
-            if (resolved.Success)
-            {
-                result.Loadout = resolved.ResolvedLoadout;
-                result.FuelRatio = resolved.FuelRatio;
-            }
-            else
-            {
-                HorusLog.Warning("Loadouts", $"No valid pre-spawn loadout for '{definition.unitName}': {resolved.Message}");
-                HorusToasts.Show($"'{definition.unitName}' has no valid loadout to spawn with: {SummarizeLoadoutIssues(resolved)}");
-            }
-
-            if (applyRequestedCustomization && options != null)
-            {
-
-                AircraftLiveryMode liveryMode = (AircraftLiveryMode)options.AircraftLiveryMode;
-                if (parameters.liveries != null && parameters.liveries.Count > 0)
-                {
-                    int liveryIndex = 0;
-                    if (liveryMode == AircraftLiveryMode.FactionDefault)
-                        liveryIndex = parameters.GetFirstLiveryForFaction(hq != null ? hq.faction : null);
-                    else if (liveryMode == AircraftLiveryMode.Random)
-                        liveryIndex = parameters.GetRandomLiveryForFaction(hq != null ? hq.faction : null);
-                    else if (liveryMode == AircraftLiveryMode.Specific)
-                        liveryIndex = Mathf.Clamp(options.SelectedLiveryIndex, 0, parameters.liveries.Count - 1);
-                    result.Livery = new LiveryKey(liveryIndex);
-                }
-            }
-
-            return result;
+            // Factory pilots retain their original skill and bravery. Editor
+            // choices are opt-in per model and never serialized to factory data.
+            bool useEditor = definition != null && GetAircraftEditorState(definition, manage: false).ApplyToFactories;
+            return AircraftSpawnOptions.ForSpawn(useEditor ? CapturePlacementOptions(definition) : null, 1f, 0.5f);
         }
 
-        /// <summary>Short, user-facing summary of why a loadout was rejected (hardpoint conflicts, HQ restrictions, etc.).</summary>
-        private static string SummarizeLoadoutIssues(LoadoutApplyResult resolved)
+        private static AircraftSpawnOptions PlacementAircraftOptions(PlacementOptions options, bool group)
         {
-            if (resolved?.Issues == null || resolved.Issues.Count == 0)
-                return resolved?.Message ?? "unknown reason";
-            var errors = new List<string>();
-            foreach (LoadoutValidationIssue issue in resolved.Issues)
-            {
-                if (issue.Severity != LoadoutIssueSeverity.Error) continue;
-                errors.Add(issue.ToString());
-                if (errors.Count >= 3) break;
-            }
-            return errors.Count > 0 ? string.Join("; ", errors) : resolved.Message;
+            float skill = options?.Skill ?? 0.5f;
+            return AircraftSpawnOptions.ForSpawn(group && options?.ApplyAircraftToWholeGroup != true ? null : options,
+                skill, Mathf.Clamp01(skill * 0.75f + 0.2f));
         }
 
         internal string[] GetGroupPresetNames()
@@ -2484,6 +2394,7 @@ namespace HorusMod.Core
             HorusLog.Verbose("Spawn", $"Spawning group of {units.Count} unit(s).");
 
             var spawnedUnits = new List<Unit>();
+            string firstFallback = null;
 
             for (int i = 0; i < units.Count; i++)
             {
@@ -2518,15 +2429,17 @@ namespace HorusMod.Core
                     if (def is AircraftDefinition aircraftDefinition)
                     {
                         PlacementOptions aircraftOptions = CapturePlacementOptions(def);
-                        request.Aircraft = BuildAircraftSpawnOptions(aircraftDefinition, hq, aircraftOptions,
-                            aircraftOptions.ApplyAircraftToWholeGroup);
+                        request.Aircraft = PlacementAircraftOptions(aircraftOptions, group: true);
                     }
                     if (!TryAuthorizeSpawnRequest(request, false, out string authorizationError))
                     {
                         HorusLog.Warning("Spawn", $"Group member '{def.unitName}' blocked: {authorizationError}");
                         continue;
                     }
-                    spawned = HorusSpawnService.Spawn(request).Unit;
+                    HorusSpawnResult result = HorusSpawnService.Spawn(request);
+                    spawned = result.Unit;
+                    if (result.Success && !string.IsNullOrEmpty(result.Aircraft?.Fallback))
+                        firstFallback ??= def.unitName + ": " + result.Aircraft.Fallback;
                     if (spawned != null)
                     {
                         horusSpawnedUnits.Add(spawned);
@@ -2560,7 +2473,8 @@ namespace HorusMod.Core
             if (spawnedUnits.Count > 0)
             {
                 lastPlacementConsumed = true;
-                HorusToasts.Show($"Spawned group: {spawnedUnits.Count} unit(s)");
+                string summary = $"Spawned group: {spawnedUnits.Count} unit(s)";
+                HorusToasts.Show(firstFallback == null ? summary : summary + ". " + firstFallback);
             }
         }
 
@@ -3077,6 +2991,7 @@ namespace HorusMod.Core
             Quaternion rotation = GetPlacementRotation();
 
             Unit spawned = null;
+            string aircraftFallback = null;
             if (IsShipDefinition(def) || selectedCategoryIndex == 2) // Ship
             {
                 float shipYaw = NormalizeAngle(rotation.eulerAngles.y);
@@ -3095,7 +3010,7 @@ namespace HorusMod.Core
                     Stationary = spawnStationary
                 };
                 if (def is AircraftDefinition aircraftDefinition)
-                    request.Aircraft = BuildAircraftSpawnOptions(aircraftDefinition, hq, placementOptions, true);
+                    request.Aircraft = PlacementAircraftOptions(placementOptions, group: false);
                 if (def is MissileDefinition missileDefinition)
                 {
                     if (!TryResolveOrdnanceLaunch(missileDefinition, position, out Vector3 launchPosition,
@@ -3124,6 +3039,7 @@ namespace HorusMod.Core
                 }
                 HorusSpawnResult spawnResult = HorusSpawnService.Spawn(request);
                 spawned = spawnResult.Unit;
+                aircraftFallback = spawnResult.Aircraft?.Fallback;
                 if (!spawnResult.Success)
                 {
                     lastSpawnResult = "Spawn failed: " + spawnResult.Message;
@@ -3179,7 +3095,8 @@ namespace HorusMod.Core
                 HorusUndo.RecordSpawn(spawned);
                 HorusPrefs.AddRecent(def.jsonKey);
                 lastSpawnResult = $"Spawned {def.unitName}.";
-                HorusToasts.Show($"Spawned {def.unitName}");
+                if (!string.IsNullOrEmpty(aircraftFallback)) lastSpawnResult += " " + aircraftFallback;
+                HorusToasts.Show(lastSpawnResult);
             }
 
         }

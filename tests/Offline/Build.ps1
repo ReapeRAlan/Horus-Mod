@@ -12,7 +12,7 @@ $refs = 'mscorlib','netstandard','System','System.Core','Assembly-CSharp','Unity
 $refs += "/r:$GameDir\BepInEx\core\BepInEx.dll", "/r:$GameDir\BepInEx\core\0Harmony.dll"
 $refs += "/r:$Plugin"
 $destination = [IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot 'bin')).FullName
-foreach ($name in 'HorusFocusProbe','HorusAnchorProbe','HorusShortcutProbe') {
+foreach ($name in 'HorusFocusProbe','HorusAnchorProbe','HorusShortcutProbe','HorusAircraftProbe') {
     & dotnet $compiler /nologo /t:library /nostdlib+ @refs "/out:$destination\$name.dll" "$PSScriptRoot\$name.cs"
     if ($LASTEXITCODE -ne 0) { throw "Probe build failed for $name" }
 }

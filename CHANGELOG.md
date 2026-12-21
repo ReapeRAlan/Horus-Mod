@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.5] — Faction liveries and aircraft presets
+
+- Start aircraft with a matching built-in faction skin and a random compatible native preset when available. Each spawn draws a whole preset with fuel.
+- Show eligible counts and fallback messages. Keep manual choices, explicit skin zero and duplicate/redo snapshots separate from automatic rolls.
+- Allow per-model overrides for group members and RTS factory aircraft. Keep ground vehicle and ship armament unchanged.
+- Add deterministic selection tests and an offline player probe for both factions. See [coverage and limits](docs/validation-1.4.5.md).
+
 ## [1.4.4] — Starter for Nuclear Option 0.35
 
 - Restore RTS balances after an in-process mission restart. Wait for a usable faction list, fund late factions once and avoid replaying factory initialization. A missing HQ pauses the affected factories without blocking other factions or budgets.

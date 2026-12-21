@@ -32,7 +32,9 @@ namespace HorusMod.Interaction
             if (!HorusPermissions.CanSpawn() || aircraft == null) return false;
             AircraftDefinition definition = aircraft.definition as AircraftDefinition;
             AircraftParameters parameters = definition != null ? definition.aircraftParameters : null;
-            if (parameters?.liveries == null || index < 0 || index >= parameters.liveries.Count) return false;
+            if (parameters?.liveries == null || index < 0 || index >= parameters.liveries.Count ||
+                parameters.liveries[index] == null || (aircraft.TryGetLiveryBehaviour(out var skin) && skin.IsLoading))
+                return false;
             aircraft.SetLiveryKey(new LiveryKey(index), true);
             return true;
         }
