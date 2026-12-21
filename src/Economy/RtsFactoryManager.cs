@@ -21,7 +21,11 @@ namespace HorusMod.Economy
         public List<RtsFactory> activeFactories = new List<RtsFactory>();
         private RtsFactoriesConfig config;
         private bool factoriesInitialized;
-        private bool snapshotReadFailed;
+        private string loadedPresets;
+        private string loadedSnapshot;
+        internal bool PresetsReadFailed { get; private set; }
+        internal bool SnapshotReadFailed { get; private set; }
+        private bool PausedForRecovery => PresetsReadFailed || SnapshotReadFailed;
         private float incomeAccumulator;
         private float cleanupAccumulator;
         private readonly Dictionary<string, float> lastBlockLogTimes = new Dictionary<string, float>();
@@ -75,7 +79,7 @@ namespace HorusMod.Economy
         public void ResetMatchFactories()
         {
             factoriesInitialized = false;
-            snapshotReadFailed = false;
+            loadedSnapshot = null;
             activeFactories.Clear();
             lastBlockLogTimes.Clear();
             HorusLog.Info("Factory", "[HORUS RTS] Reset match factories.");
@@ -87,7 +91,7 @@ namespace HorusMod.Economy
         {
             var economyManager = RtsEconomyManager.Instance;
             if (economyManager == null || economyManager.CurrentMode != HorusMode.RtsCommander) return;
-            if (config == null || !config.settings.enableFactories) return;
+            if (PausedForRecovery || config == null || !config.settings.enableFactories) return;
             if (!HorusPermissions.CanSpawn())
             {
                 LogBlocked(null, "tick-permission", "[HORUS RTS] Factory tick skipped: Host only.");
@@ -126,7 +130,8 @@ namespace HorusMod.Economy
                             LogBlocked(factory, "income-disabled", "[HORUS RTS] Factory income skipped: factory disabled");
                             continue;
                         }
-                        if (!factory.generateIncome || factory.incomePerMinute <= 0f) continue;
+                        if (!factory.generateIncome || factory.incomePerMinute <= 0f ||
+                            !CanUseFactoryFaction(factory.factionId, out _)) continue;
                         if (!IsFactoryAnchorOperational(factory, true, out string anchorReason))
                         {
                             LogBlocked(factory, "income-anchor", $"[HORUS RTS] Factory income skipped: {anchorReason}");
@@ -327,8 +332,8 @@ namespace HorusMod.Economy
 
             if (!factory.isVirtual && !string.IsNullOrEmpty(factory.anchorUnitName) && factory.anchorUnit == null)
             {
-                if (markDestroyed) MarkAnchorDestroyed(factory);
-                reason = "anchor destroyed";
+                // A missing attachment on this map is not evidence of a destroyed building.
+                reason = "attached anchor missing";
                 return false;
             }
 
@@ -364,6 +369,7 @@ namespace HorusMod.Economy
 
         public void RecreateVirtualFactoryAnchors()
         {
+            if (PausedForRecovery) return;
             if (!HorusPermissions.CanSpawn())
             {
                 LogPermissionBlocked("recreate factory visuals");
@@ -1106,6 +1112,9 @@ namespace HorusMod.Economy
             return false;
         }
 
+        private bool CanEditFactory(string action, RtsFactory factory) =>
+            CanMutateFactories(action) && PrepareInstances() && factory != null && activeFactories.Contains(factory);
+
         private void LogPermissionBlocked(string action)
         {
             HorusLog.Warning("Factory", $"[HORUS RTS] Permission blocked: {action}. Host only.");
@@ -1312,8 +1321,7 @@ namespace HorusMod.Economy
 
         public void DeleteFactory(RtsFactory factory)
         {
-            if (!CanMutateFactories("delete factory")) return;
-            if (factory == null) return;
+            if (!CanEditFactory("delete factory", factory)) return;
 
             RemoveVirtualAnchor(factory);
             activeFactories.Remove(factory);
@@ -1325,8 +1333,7 @@ namespace HorusMod.Economy
 
         public void SetFactoryEnabled(RtsFactory factory, bool enabled)
         {
-            if (!CanMutateFactories(enabled ? "enable factory" : "disable factory")) return;
-            if (factory == null) return;
+            if (!CanEditFactory(enabled ? "enable factory" : "disable factory", factory)) return;
             factory.enabled = enabled && !factory.anchorDestroyed;
             HorusLog.Info("Factory", $"[HORUS RTS] Factory {(factory.enabled ? "enabled" : "disabled")}: {factory.displayName} id={factory.id}");
             SaveInstancesInternal();
@@ -1334,8 +1341,7 @@ namespace HorusMod.Economy
 
         public void SetFactoryProductionEnabled(RtsFactory factory, bool enabled)
         {
-            if (!CanMutateFactories(enabled ? "start factory production" : "stop factory production")) return;
-            if (factory == null) return;
+            if (!CanEditFactory(enabled ? "start factory production" : "stop factory production", factory)) return;
             factory.produceUnits = enabled;
             HorusLog.Info("Factory", $"[HORUS RTS] Factory production {(enabled ? "enabled" : "disabled")}: {factory.displayName} id={factory.id}");
             SaveInstancesInternal();
@@ -1343,8 +1349,7 @@ namespace HorusMod.Economy
 
         public void SetFactoryConsumesBudget(RtsFactory factory, bool consumesBudget)
         {
-            if (!CanMutateFactories("edit factory production budget mode")) return;
-            if (factory == null) return;
+            if (!CanEditFactory("edit factory production budget mode", factory)) return;
             factory.consumeBudgetForProduction = consumesBudget;
             SaveInstancesInternal();
         }
@@ -1373,7 +1378,7 @@ namespace HorusMod.Economy
 
         public void AddUnitToProductionQueue(RtsFactory factory, UnitDefinition unitDefinition)
         {
-            if (!CanMutateFactories("add unit to production queue")) return;
+            if (!CanEditFactory("add unit to production queue", factory)) return;
             CatalogEntry entry = HorusManager.FindCatalogEntry(unitDefinition);
             if (entry?.IsLiveOrdnance == true || unitDefinition is MissileDefinition)
             {
@@ -1406,7 +1411,7 @@ namespace HorusMod.Economy
 
         public void RemoveProductionQueueItem(RtsFactory factory, int index)
         {
-            if (!CanMutateFactories("remove production queue item")) return;
+            if (!CanEditFactory("remove production queue item", factory)) return;
             if (factory == null || factory.productionUnitKeys == null || index < 0 || index >= factory.productionUnitKeys.Count) return;
             string removed = factory.productionUnitKeys[index];
             factory.productionUnitKeys.RemoveAt(index);
@@ -1418,8 +1423,7 @@ namespace HorusMod.Economy
 
         public void ClearProductionQueue(RtsFactory factory)
         {
-            if (!CanMutateFactories("clear production queue")) return;
-            if (factory == null) return;
+            if (!CanEditFactory("clear production queue", factory)) return;
             if (factory.productionUnitKeys == null) factory.productionUnitKeys = new List<string>();
             factory.productionUnitKeys.Clear();
             factory.currentProductionIndex = 0;
@@ -1430,8 +1434,7 @@ namespace HorusMod.Economy
 
         public void SetRallyPoint(RtsFactory factory, Vector3 localRallyPoint)
         {
-            if (!CanMutateFactories("set rally point")) return;
-            if (factory == null) return;
+            if (!CanEditFactory("set rally point", factory)) return;
             var globalRally = localRallyPoint.ToGlobalPosition();
             factory.useRallyPoint = true;
             factory.rallyX = globalRally.x;
@@ -1443,8 +1446,7 @@ namespace HorusMod.Economy
 
         public void ClearRallyPoint(RtsFactory factory)
         {
-            if (!CanMutateFactories("clear rally point")) return;
-            if (factory == null) return;
+            if (!CanEditFactory("clear rally point", factory)) return;
             factory.useRallyPoint = false;
             HorusLog.Info("Factory", $"[HORUS RTS] Factory rally point cleared: {factory.displayName}");
             SaveInstancesInternal();
@@ -1465,6 +1467,7 @@ namespace HorusMod.Economy
 
         public void AutoDetectFactories()
         {
+            if (PausedForRecovery) return;
             if (!HorusPermissions.CanSpawn())
             {
                 LogPermissionBlocked("auto-detect factories");
@@ -1502,46 +1505,38 @@ namespace HorusMod.Economy
         {
             if (!CanMutateFactories("reload factory config")) return;
             LoadOrCreateConfig();
-            HorusLog.Info("Factory", "[HORUS RTS] Factory configuration reloaded.");
+            if (!PresetsReadFailed) HorusLog.Info("Factory", "[HORUS RTS] Factory configuration reloaded.");
         }
+
+        private static RtsFactoriesConfig Defaults() => new RtsFactoriesConfig
+        {
+            settings = new RtsFactoriesSettings(),
+            factoryPresets = GetDefaultPresets()
+        };
 
         public void LoadOrCreateConfig()
         {
             try
             {
                 Directory.CreateDirectory(ConfigDir);
-
-                if (!File.Exists(ConfigPath))
+                string original = RtsPersistence.ReadOptional(ConfigPath);
+                var candidate = original == null ? Defaults() : RtsPersistence.ReadPresets(original);
+                bool migrated = NormalizeConfig(candidate);
+                if (original == null || migrated)
                 {
-                    config = new RtsFactoriesConfig
-                    {
-                        settings = new RtsFactoriesSettings(),
-                        factoryPresets = GetDefaultPresets()
-                    };
-                    SaveConfig(ConfigPath, config);
-                    HorusLog.Info("Factory", $"[HORUS RTS] Created default factory config at {ConfigPath}");
+                    string json = RtsPersistence.WritePresets(candidate);
+                    RtsPersistence.WriteAtomic(ConfigPath, json, original);
+                    original = json;
                 }
-                else
-                {
-                    config = LoadConfig(ConfigPath);
-                }
-                bool migrated = NormalizeConfig(config);
-                if (migrated)
-                {
-                    SaveConfig(ConfigPath, config);
-                    HorusLog.Info("Factory", "[HORUS RTS] Migrated factory config to the current schema.");
-                }
+                config = candidate;
+                loadedPresets = original;
+                PresetsReadFailed = false;
             }
             catch (Exception ex)
             {
-                HorusLog.Error("Factory", $"[HORUS RTS] Config load failed: {ex.Message}. Using defaults.");
-                config = new RtsFactoriesConfig
-                {
-                    settings = new RtsFactoriesSettings(),
-                    factoryPresets = GetDefaultPresets()
-                };
-                NormalizeConfig(config);
-                // A parse failure must not replace a user's file with defaults.
+                PresetsReadFailed = true;
+                if (config == null) config = Defaults();
+                HorusLog.Error("Factory", $"[HORUS RTS] Presets unchanged. Repair and reload factory config. {ex.Message}");
             }
         }
 
@@ -1619,30 +1614,37 @@ namespace HorusMod.Economy
             };
         }
 
-        public void ResetPresetsToDefaults()
+        public bool ResetPresetsToDefaults()
         {
-            if (!CanMutateFactories("reset factory presets to defaults")) return;
-            config = new RtsFactoriesConfig
+            if (!CanMutateFactories("reset factory presets to defaults") || PresetsReadFailed) return false;
+            try
             {
-                settings = new RtsFactoriesSettings(),
-                factoryPresets = GetDefaultPresets()
-            };
-            NormalizeConfig(config);
-            SaveConfig(ConfigPath, config);
-            HorusLog.Info("Factory", "[HORUS RTS] Factory presets reset to defaults.");
+                var candidate = Defaults();
+                string json = RtsPersistence.WritePresets(candidate);
+                RtsPersistence.WriteAtomic(ConfigPath, json, loadedPresets);
+                loadedPresets = json;
+                config = candidate;
+                HorusLog.Info("Factory", "[HORUS RTS] Factory presets reset to defaults.");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                PresetsReadFailed = true;
+                HorusLog.Error("Factory", $"[HORUS RTS] Reset refused. Reload factory config. {ex.Message}");
+                return false;
+            }
         }
-
-        private static RtsFactoriesConfig LoadConfig(string path) =>
-            RtsPersistence.ReadPresets(File.ReadAllText(path));
-
-        public static void SaveConfig(string path, RtsFactoriesConfig cfg) =>
-            File.WriteAllText(path, RtsPersistence.WritePresets(cfg));
 
         // Sandbox placements also autosave. Read any earlier records before adding
         // the first factory, so a placement cannot silently replace a previous snapshot.
         private bool PrepareInstances()
         {
-            if (snapshotReadFailed)
+            if (PresetsReadFailed)
+            {
+                ReportFactoryRejected("Repair the presets and use Reload Factory Config first");
+                return false;
+            }
+            if (SnapshotReadFailed)
             {
                 ReportFactoryRejected("Repair the saved factory file and use Load Factories first");
                 return false;
@@ -1652,6 +1654,15 @@ namespace HorusMod.Economy
                 if (!LoadInstancesInternal()) return false;
                 if (activeFactories.Count > 0 && RtsEconomyManager.Instance?.CurrentMode == HorusMode.Sandbox)
                     RecreateVirtualFactoryAnchors();
+            }
+            // Refuse a stale edit before removing a live anchor or changing a queue.
+            try { RtsPersistence.RequireUnchanged(InstancesPath, loadedSnapshot); }
+            catch (Exception ex)
+            {
+                SnapshotReadFailed = true;
+                HorusLog.Warning("Factory", ex.Message);
+                ReportFactoryRejected("Check the saved file and use Load Factories first");
+                return false;
             }
             factoriesInitialized = true;
             return true;
@@ -1664,7 +1675,7 @@ namespace HorusMod.Economy
 
         private bool SaveInstancesInternal()
         {
-            if (snapshotReadFailed) return false;
+            if (PausedForRecovery) return false;
             try
             {
                 Directory.CreateDirectory(ConfigDir);
@@ -1674,12 +1685,15 @@ namespace HorusMod.Economy
                     serializableList.factories.Add(FromRuntime(f));
                 }
                 string json = RtsPersistence.Serialize(serializableList);
-                File.WriteAllText(InstancesPath, json);
+                RtsPersistence.WriteAtomic(InstancesPath, json, loadedSnapshot);
+                loadedSnapshot = json;
                 HorusLog.Info("Factory", $"[HORUS RTS] Factory saved: count={activeFactories.Count}");
                 return true;
             }
             catch (Exception ex)
             {
+                SnapshotReadFailed = true;
+                HorusToasts.Show("Factory save failed. Review the saved file before reloading.");
                 HorusLog.Error("Factory", $"[HORUS RTS] Failed to save factory instances: {ex.Message}");
                 return false;
             }
@@ -1687,7 +1701,7 @@ namespace HorusMod.Economy
 
         public bool LoadInstances()
         {
-            if (!CanMutateFactories("load factories") || !LoadInstancesInternal()) return false;
+            if (!CanMutateFactories("load factories") || PresetsReadFailed || !LoadInstancesInternal()) return false;
             factoriesInitialized = true;
             RecreateVirtualFactoryAnchors();
             return true;
@@ -1695,14 +1709,15 @@ namespace HorusMod.Economy
 
         private bool LoadInstancesInternal()
         {
-            snapshotReadFailed = false;
-            if (!File.Exists(InstancesPath)) return true;
             try
             {
-                var list = RtsPersistence.ReadInstances(File.ReadAllText(InstancesPath));
+                string original = RtsPersistence.ReadOptional(InstancesPath);
+                var list = original == null ? null : RtsPersistence.ReadInstances(original);
                 if (list == null)
                 {
-                    HorusLog.Info("Factory", "Legacy file contains no saved factory records. Keeping live factories.");
+                    loadedSnapshot = original;
+                    SnapshotReadFailed = false;
+                    HorusLog.Info("Factory", "No saved factory records. Keeping live factories.");
                     return true;
                 }
                 // Resolve the whole snapshot before replacing anything. A failed load leaves
@@ -1727,12 +1742,14 @@ namespace HorusMod.Economy
                         RemoveVirtualAnchor(old);
                 activeFactories.Clear();
                 activeFactories.AddRange(restored);
+                loadedSnapshot = original;
+                SnapshotReadFailed = false;
                 HorusLog.Info("Factory", $"[HORUS RTS] Factory loaded: count={activeFactories.Count}");
                 return true;
             }
             catch (Exception ex)
             {
-                snapshotReadFailed = true;
+                SnapshotReadFailed = true;
                 HorusLog.Error("Factory", $"[HORUS RTS] Failed to load factory instances: {ex.Message}");
                 HorusToasts.Show("Factory file unreadable. Autosave paused until Load Factories succeeds.");
                 return false;
@@ -1756,14 +1773,11 @@ namespace HorusMod.Economy
 
             if (!factory.isVirtual && !string.IsNullOrEmpty(factory.anchorUnitName) && factory.anchorUnit == null)
             {
-                factory.enabled = false;
-                factory.anchorDestroyed = true;
                 factory.lastStatus = "Attached anchor is missing";
                 HorusLog.Warning("Factory", $"[HORUS RTS] Factory loaded inactive because attached anchor is missing: {factory.displayName} anchor={factory.anchorUnitName}");
             }
             if (!CanUseFactoryFaction(factory.factionId, out string factionReason))
             {
-                factory.enabled = false;
                 factory.lastStatus = factionReason;
                 HorusLog.Warning("Factory", $"[HORUS RTS] Factory loaded inactive: {factory.displayName}: {factionReason}");
             }

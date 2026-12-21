@@ -14,6 +14,8 @@ namespace HorusMod.Economy
         {
             MaxDepth = 32,
             TypeNameHandling = TypeNameHandling.None,
+            MissingMemberHandling = MissingMemberHandling.Error,
+            MetadataPropertyHandling = MetadataPropertyHandling.Ignore,
             ObjectCreationHandling = ObjectCreationHandling.Replace,
             CheckAdditionalContent = true
         };
@@ -21,15 +23,82 @@ namespace HorusMod.Economy
         internal static string Serialize(object data) =>
             JsonConvert.SerializeObject(data, Formatting.Indented, Settings);
 
-        internal static T Deserialize<T>(string json) where T : class =>
-            JsonConvert.DeserializeObject<T>(json, Settings) ??
+        internal static T ReadStrict<T>(string json) where T : class =>
+            ReadRoot(json).ToObject<T>(JsonSerializer.Create(Settings)) ??
             throw new InvalidDataException("Expected a JSON object.");
+
+        private static JObject ReadRoot(string json)
+        {
+            using (var reader = new JsonTextReader(new StringReader(json))
+                { DateParseHandling = DateParseHandling.None, MaxDepth = 32 })
+            {
+                var root = JObject.Load(reader, new JsonLoadSettings
+                    { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
+                if (reader.Read()) throw new InvalidDataException("Unexpected content after JSON.");
+                // Json.NET also binds property names case-insensitively.
+                foreach (var node in root.DescendantsAndSelf())
+                {
+                    if (!(node is JObject obj)) continue;
+                    var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var member in obj.Properties())
+                        if (!names.Add(member.Name))
+                            throw new InvalidDataException("Ambiguous JSON member.");
+                }
+                return root;
+            }
+        }
+
+        private static JObject ReadFactoryFile(string json)
+        {
+            var root = ReadRoot(json);
+            var version = root.GetValue("version", StringComparison.OrdinalIgnoreCase);
+            if (version != null && (version.Type != JTokenType.Integer || version.ToString() != "1"))
+                throw new InvalidDataException("Unsupported factory file version. Expected version 1.");
+            return root;
+        }
+
+        // A missing file can be created. Other read failures must propagate.
+        internal static string ReadOptional(string path)
+        {
+            try { return File.ReadAllText(path); }
+            catch (FileNotFoundException) { return null; }
+        }
+
+        internal static void RequireUnchanged(string path, string expectedJson)
+        {
+            if (!string.Equals(ReadOptional(path), expectedJson, StringComparison.Ordinal))
+                throw new IOException("File changed on disk. Reload before saving.");
+        }
+
+        // Stage in the same directory. A first save must never replace an existing file.
+        internal static void WriteAtomic(string path, string json, string expectedJson)
+        {
+            string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write);
+            try
+            {
+                using (stream)
+                using (var writer = new StreamWriter(stream)) writer.Write(json);
+                if (expectedJson == null) File.Move(temp, path);
+                else
+                {
+                    RequireUnchanged(path, expectedJson);
+                    File.Replace(temp, path, null);
+                }
+            }
+            finally { File.Delete(temp); }
+        }
 
         internal static RtsFactoriesConfig ReadPresets(string json)
         {
-            var data = Deserialize<PresetFile>(json);
+            var root = ReadFactoryFile(json);
+            if (!(root["factoryPresets"] is JObject presets))
+                throw new InvalidDataException("Missing factory preset dictionary.");
+            foreach (var preset in presets.Properties())
+                if (preset.Value is JObject fields && fields.GetValue("presetName", StringComparison.OrdinalIgnoreCase) != null)
+                    throw new InvalidDataException("Preset names must be dictionary keys.");
+            var data = root.ToObject<PresetFile>(JsonSerializer.Create(Settings));
             var config = new RtsFactoriesConfig { version = data.version, settings = data.settings };
-            if (data.factoryPresets == null) return config;
             foreach (var entry in data.factoryPresets)
             {
                 if (string.IsNullOrWhiteSpace(entry.Key) || entry.Value == null)
@@ -50,7 +119,7 @@ namespace HorusMod.Economy
 
         internal static SerializableFactoryList ReadInstances(string json)
         {
-            var root = Deserialize<JObject>(json);
+            var root = ReadFactoryFile(json);
             // Older Unity builds wrote only the version. This is not an explicit empty list.
             if (root["factories"] == null && root["version"] != null && root.Count == 1) return null;
             if (!(root["factories"] is JArray)) throw new InvalidDataException("Missing factory list.");

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using UnityEngine;
 using HorusMod.Networking;
 using HorusMod.Logging;
@@ -23,7 +22,9 @@ namespace HorusMod.Economy
         public RtsDeployMode DeployMode { get; set; } = RtsDeployMode.FreePlacementPaid;
 
         // ─── Config ──────────────────────────────────────────────────────────────
-        private RtsEconomyConfig config;
+        private readonly RtsBudgetPersistence budgetStore = new RtsBudgetPersistence(ConfigPath);
+        internal bool ConfigSaveBlocked => !budgetStore.CanSave;
+        private RtsEconomyConfig config => budgetStore.Config;
         private readonly Dictionary<string, float> unitCostLookup = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
 
         // ─── Runtime State ───────────────────────────────────────────────────────
@@ -56,124 +57,33 @@ namespace HorusMod.Economy
         {
             try
             {
-                System.IO.Directory.CreateDirectory(ConfigDir);
-
-                if (!System.IO.File.Exists(ConfigPath))
-                {
-                    config = CreateDefaultConfig();
-                    string json = RtsPersistence.Serialize(config);
-                    System.IO.File.WriteAllText(ConfigPath, json);
-                    HorusLog.Info("Economy", $"[RTS Economy] Created default config at {ConfigPath}");
-                }
-                else
-                {
-                    string json = System.IO.File.ReadAllText(ConfigPath);
-                    config = RtsPersistence.Deserialize<RtsEconomyConfig>(json);
-                    if (config == null) throw new Exception("Parsed config is null");
-                    HorusLog.Info("Economy", $"[RTS Economy] Loaded config from {ConfigPath}");
-                }
-
-                if (NormalizeConfig())
-                {
-                    SaveConfig();
-                    HorusLog.Info("Economy", "[RTS Economy] Migrated incomplete config to the current schema.");
-                }
-
-                // Build lookup tables
-                RebuildLookups();
+                budgetStore.LoadOrCreate();
+                HorusLog.Info("Economy", $"[RTS Economy] Loaded config from {ConfigPath}");
             }
             catch (Exception ex)
             {
-                HorusLog.Error("Economy", $"[RTS Economy] Config load failed: {ex.Message}. Using defaults.");
-                config = CreateDefaultConfig();
-                RebuildLookups();
-            }
-        }
-
-        private bool NormalizeConfig()
-        {
-            if (config == null)
-            {
-                config = CreateDefaultConfig();
-                return true;
+                HorusLog.Error("Economy", $"[RTS Economy] Config load failed: {ex.Message}. Keeping in-memory settings. Saving disabled until a successful reload.");
             }
 
-            bool changed = false;
-            RtsEconomyConfig defaults = CreateDefaultConfig();
-            if (config.incomeTickSeconds < 1f)
-            {
-                config.incomeTickSeconds = defaults.incomeTickSeconds;
-                changed = true;
-            }
-            if (config.unitCostMultiplier <= 0f)
-            {
-                config.unitCostMultiplier = defaults.unitCostMultiplier;
-                changed = true;
-            }
-            if (config.factionBudgets == null || config.factionBudgets.Count == 0)
-            {
-                config.factionBudgets = defaults.factionBudgets;
-                changed = true;
-            }
-            if (config.categoryCosts == null)
-            {
-                config.categoryCosts = new List<CategoryCostEntry>();
-                changed = true;
-            }
-            if (config.unitCostOverrides == null)
-            {
-                config.unitCostOverrides = new List<UnitCostOverride>();
-                changed = true;
-            }
-            return changed;
-        }
-
-        private void RebuildLookups()
-        {
             unitCostLookup.Clear();
-            if (config.unitCostOverrides != null)
+            foreach (var entry in config.unitCostOverrides)
             {
-                foreach (var entry in config.unitCostOverrides)
-                {
-                    string key = !string.IsNullOrWhiteSpace(entry.jsonKey) ? entry.jsonKey : entry.unitName;
-                    if (!string.IsNullOrWhiteSpace(key))
-                        unitCostLookup[key] = entry.cost;
-                }
+                string key = !string.IsNullOrWhiteSpace(entry.jsonKey) ? entry.jsonKey : entry.unitName;
+                unitCostLookup[key] = entry.cost;
             }
-
         }
 
         public void SaveConfig()
         {
             try
             {
-                if (config != null)
-                {
-                    string json = RtsPersistence.Serialize(config);
-                    System.IO.File.WriteAllText(ConfigPath, json);
-                }
+                if (!budgetStore.Save())
+                    HorusLog.Warning("Economy", "[RTS Economy] Changes are in memory only. Reload the economy config before saving.");
             }
             catch (Exception ex)
             {
-                HorusLog.Error("Economy", $"[RTS Economy] Config save failed: {ex.Message}");
+                HorusLog.Error("Economy", $"[RTS Economy] Config save failed: {ex.Message}. Reload before saving again.");
             }
-        }
-
-        private static RtsEconomyConfig CreateDefaultConfig()
-        {
-            var cfg = new RtsEconomyConfig
-            {
-                incomeTickSeconds = 5f,
-                unitCostMultiplier = 1f,
-                factionBudgets = new List<FactionBudgetEntry>
-                {
-                    new FactionBudgetEntry { factionName = "Primeva", startingBudget = 10000f, incomePerTick = 5f, unitCap = 30 },
-                    new FactionBudgetEntry { factionName = "Boscali", startingBudget = 10000f, incomePerTick = 5f, unitCap = 30 }
-                },
-                categoryCosts = new List<CategoryCostEntry>(),
-                unitCostOverrides = new List<UnitCostOverride>()
-            };
-            return cfg;
         }
 
         // ─── Match Lifecycle ─────────────────────────────────────────────────────
@@ -193,8 +103,7 @@ namespace HorusMod.Economy
             for (int i = 0; i < factions.Count; i++)
             {
                 string fname = factions[i].factionName ?? $"Faction{i}";
-                var budgetEntry = config.factionBudgets?.FirstOrDefault(
-                    b => fname.StartsWith(b.factionName, StringComparison.OrdinalIgnoreCase));
+                var budgetEntry = budgetStore.FindBudget(fname);
 
                 var state = new FactionEconomyState
                 {
@@ -401,21 +310,21 @@ namespace HorusMod.Economy
         public void AdjustUnitCap(int factionIndex, int delta)
         {
             var state = GetFactionState(factionIndex);
-            if (state == null) return;
-            
-            state.UnitCap = Mathf.Max(0, state.UnitCap + delta);
-            
-            // update config
-            if (config != null && config.factionBudgets != null)
+            if (state == null || ConfigSaveBlocked) return;
+            int nextCap = Mathf.Max(0, state.UnitCap + delta);
+            var budgetEntry = budgetStore.FindBudget(state.FactionName);
+            if (budgetEntry != null)
             {
-                var budgetEntry = config.factionBudgets.FirstOrDefault(
-                    b => state.FactionName.StartsWith(b.factionName, StringComparison.OrdinalIgnoreCase));
-                if (budgetEntry != null)
+                int previous = budgetEntry.unitCap;
+                budgetEntry.unitCap = nextCap;
+                SaveConfig();
+                if (ConfigSaveBlocked)
                 {
-                    budgetEntry.unitCap = state.UnitCap;
-                    SaveConfig();
+                    budgetEntry.unitCap = previous;
+                    return;
                 }
             }
+            state.UnitCap = nextCap;
         }
 
         // ─── Transaction Pipeline ────────────────────────────────────────────────

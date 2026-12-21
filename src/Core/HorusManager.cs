@@ -1237,19 +1237,24 @@ namespace HorusMod.Core
                 return;
             }
 
+            bool previousEnabled = GUI.enabled;
+            bool editsEnabled = previousEnabled && !manager.PresetsReadFailed && !manager.SnapshotReadFailed;
             GUILayout.BeginHorizontal();
+            GUI.enabled = editsEnabled;
             if (GUILayout.Button("Save Factories"))
             {
                 bool saved = manager.SaveInstances();
-                HorusToasts.Show(saved ? "Factory instances saved." : "Factory save failed. Check the log.");
+                HorusToasts.Show(saved ? "Factory instances saved." : "Save failed. Check the factory files and reload.");
             }
+            GUI.enabled = previousEnabled && !manager.PresetsReadFailed;
             if (GUILayout.Button("Load Factories"))
             {
                 bool loaded = manager.LoadInstances();
-                HorusToasts.Show(loaded ? $"Factory list ready ({manager.activeFactories.Count})." : "Load failed. Keeping current factories.");
+                HorusToasts.Show(loaded ? $"Factory list ready ({manager.activeFactories.Count})." : "Load failed. Check rts_factory_instances.json and retry.");
             }
             GUILayout.EndHorizontal();
 
+            GUI.enabled = editsEnabled;
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("Start All Factories"))
             {
@@ -1261,17 +1266,18 @@ namespace HorusMod.Core
             }
             GUILayout.EndHorizontal();
 
+            GUI.enabled = previousEnabled;
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("Reload Factory Config"))
-            {
-                manager.ReloadConfig();
-                if (SceneSingleton<GameplayUI>.i != null) SceneSingleton<GameplayUI>.i.GameMessage("Horus: Factory config reloaded.");
-            }
+                ReloadFactoryConfig(manager);
+            GUI.enabled = editsEnabled;
             if (GUILayout.Button("Reset Factory Presets To Defaults"))
             {
-                manager.ResetPresetsToDefaults();
-                if (SceneSingleton<GameplayUI>.i != null) SceneSingleton<GameplayUI>.i.GameMessage("Horus: Factory presets reset to defaults.");
+                HorusToasts.Show(manager.ResetPresetsToDefaults()
+                    ? "Factory presets reset to defaults."
+                    : "Preset reset failed. Check rts_factories.json and reload.");
             }
+            GUI.enabled = previousEnabled;
             GUILayout.EndHorizontal();
         }
 
@@ -2595,12 +2601,15 @@ namespace HorusMod.Core
 
         private void SaveCustomGroup(string name)
         {
-            if (string.IsNullOrEmpty(name)) return;
             try
             {
                 string dir = System.IO.Path.Combine(BepInEx.Paths.ConfigPath, "HorusMod", "groups");
+                if (!CustomGroupPath.TryResolve(dir, name, out string path))
+                {
+                    HorusToasts.Show("Enter a valid group name without a folder or drive.");
+                    return;
+                }
                 System.IO.Directory.CreateDirectory(dir);
-                string path = System.IO.Path.Combine(dir, name + ".json");
                 
                 var data = new CustomGroupData();
                 data.groupName = name;
@@ -2634,11 +2643,14 @@ namespace HorusMod.Core
 
         private void LoadCustomGroup(string name)
         {
-            if (string.IsNullOrEmpty(name)) return;
             try
             {
                 string dir = System.IO.Path.Combine(BepInEx.Paths.ConfigPath, "HorusMod", "groups");
-                string path = System.IO.Path.Combine(dir, name + ".json");
+                if (!CustomGroupPath.TryResolve(dir, name, out string path))
+                {
+                    HorusToasts.Show("Invalid group name. Select a file from the groups folder.");
+                    return;
+                }
                 if (System.IO.File.Exists(path))
                 {
                     string json = System.IO.File.ReadAllText(path);

@@ -42,6 +42,7 @@ internal static class RtsPersistenceTests
             check("invalid snapshot rejected before replacing live factories: " + invalid, rejected);
         }
 
+        CheckFileProtection(check);
         var previous = CultureInfo.CurrentCulture;
         try
         {
@@ -76,10 +77,68 @@ internal static class RtsPersistenceTests
             var config = new RtsEconomyConfig();
             config.factionBudgets.Add(new FactionBudgetEntry { factionName = "Boscali", startingBudget = 333.5f });
             config.unitCostOverrides.Add(new UnitCostOverride { jsonKey = "COIN", cost = 25.25f });
-            var economy = RtsPersistence.Deserialize<RtsEconomyConfig>(RtsPersistence.Serialize(config));
+            var economy = RtsPersistence.ReadStrict<RtsEconomyConfig>(RtsPersistence.Serialize(config));
             check("nested RTS budgets and costs survive reload", economy.factionBudgets[0].startingBudget == 333.5f &&
                 economy.unitCostOverrides[0].cost == 25.25f);
         }
         finally { CultureInfo.CurrentCulture = previous; }
+    }
+
+    private static void CheckFileProtection(Action<string, bool> check)
+    {
+        foreach (var invalid in new[]
+        {
+            """{"version":2,"factories":[]}""", """{"version":99}""", """{"version":0,"factories":[]}""",
+            """{"Version":2,"factories":[]}""", """{"version":"1","factories":[]}""",
+            """{"version":1.1,"factories":[]}""", """{"version":1,"factories":[],"future":5}""",
+            """{"factories":[{"id":"kept","layout":{"x":4}}]}""",
+            """{"factories":[{"id":"a","ID":"b"}]}""", """{"factories":[],"factories":[]}""",
+            """{"factories":[],"$type":"opaque"}"""
+        })
+            check("refuse unsupported snapshot " + invalid, Rejected(() => RtsPersistence.ReadInstances(invalid)));
+
+        foreach (var invalid in new[]
+        {
+            """{"version":2,"factoryPresets":{}}""", """{"version":99}""", """{"factoryPresets":null}""",
+            """{"factoryPresets":{"one":null}}""", """{"factoryPresets":{"one":{"presetName":"other"}}}""",
+            """{"factoryPresets":{"one":{"unknown":5}}}""", """{"factoryPresets":{"one":{},"one":{}}}""",
+            """{"factoryPresets":{},"settings":{"unknown":5}}""", """{"factoryPresets":{},"future":5}"""
+        })
+            check("refuse unsupported presets " + invalid, Rejected(() => RtsPersistence.ReadPresets(invalid)));
+
+        var dir = Directory.CreateTempSubdirectory("horus-factory-");
+        var path = Path.Combine(dir.FullName, "sites.json");
+        const string good = """{"version":1,"factories":[]}""";
+        const string newer = """{"version":2,"factories":[{"id":"keep","future":9}]}""";
+        try
+        {
+            RtsPersistence.WriteAtomic(path, good, null);
+            check("new snapshot saved", File.ReadAllText(path) == good);
+            File.WriteAllText(path, newer);
+            foreach (var prior in new[] { null, good })
+            {
+                bool blocked = false;
+                try { RtsPersistence.WriteAtomic(path, good, prior); }
+                catch (IOException) { blocked = true; }
+                check("refuse newly appeared or externally edited file", blocked && File.ReadAllText(path) == newer);
+            }
+            check("no abandoned temporary files", dir.GetFiles().Length == 1);
+            File.Delete(path);
+            bool missing = false;
+            try { RtsPersistence.WriteAtomic(path, good, good); }
+            catch (IOException) { missing = true; }
+            check("do not recreate externally removed snapshot", missing && !File.Exists(path));
+            File.WriteAllText(path, good);
+            RtsPersistence.WriteAtomic(path, good + "\n", File.ReadAllText(path));
+            check("atomic update after a repair", File.ReadAllText(path) == good + "\n" && dir.GetFiles().Length == 1);
+        }
+        finally { File.Delete(path); dir.Delete(); }
+    }
+
+    private static bool Rejected(Action action)
+    {
+        try { action(); return false; }
+        catch (InvalidDataException) { return true; }
+        catch (JsonException) { return true; }
     }
 }

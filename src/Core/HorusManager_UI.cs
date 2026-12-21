@@ -1660,6 +1660,30 @@ namespace HorusMod.Core
             GUILayout.Label("Hint: Press Ctrl+F10 to emergency reset UI.", HorusTheme.LabelMuted);
         }
 
+        private const string BudgetRecovery =
+            "Unit cap edits cannot be saved. Check rts_economy.json, then select Debug > Reload RTS Economy Config.";
+
+        private static void ReloadFactoryConfig(RtsFactoryManager manager)
+        {
+            manager.ReloadConfig();
+            if (manager.PresetsReadFailed)
+                HorusToasts.Show("Reload failed. Check rts_factories.json and retry.");
+            else if (manager.SnapshotReadFailed)
+                HorusToasts.Show("Presets reloaded. Check rts_factory_instances.json and select Load Factories.");
+            else
+                HorusToasts.Show("Factory config reloaded.");
+        }
+
+        private static void DrawFactoryFileWarning(RtsFactoryManager manager)
+        {
+            if (manager == null || (!manager.PresetsReadFailed && !manager.SnapshotReadFailed)) return;
+            GUILayout.Label("Factory edits, saving and production are paused.", HorusTheme.Notice);
+            if (manager.PresetsReadFailed)
+                GUILayout.Label("Check rts_factories.json and select Reload Factory Config.", HorusTheme.Hint);
+            if (manager.SnapshotReadFailed)
+                GUILayout.Label("Check rts_factory_instances.json and select Load Factories on the RTS tab.", HorusTheme.Hint);
+        }
+
         private void DrawDebugSection()
         {
             DrawSelfTestPanel();
@@ -1705,22 +1729,29 @@ namespace HorusMod.Core
                 showFactoryTools = false;
             }
 
+            if (economyManager?.ConfigSaveBlocked == true)
+                GUILayout.Label(BudgetRecovery, HorusTheme.Notice);
             if (GUILayout.Button("Reload RTS Economy Config"))
             {
-                if (economyManager != null)
+                if (economyManager == null)
+                    HorusToasts.Show("RTS economy is unavailable.");
+                else
                 {
                     economyManager.LoadOrCreateConfig();
-                    if (SceneSingleton<GameplayUI>.i != null) SceneSingleton<GameplayUI>.i.GameMessage("Horus: RTS economy config reloaded.");
+                    HorusToasts.Show(economyManager.ConfigSaveBlocked
+                        ? "Reload failed. Check rts_economy.json and retry."
+                        : "RTS economy config reloaded.");
                 }
             }
-            
-            if (GUILayout.Button("Reload Factory Config"))
+
+            var manager = RtsFactoryManager.Instance;
+            DrawFactoryFileWarning(manager);
+            if (!HorusPermissions.CanSpawn())
+                DrawHostOnlyButton("Reload Factory Config");
+            else if (GUILayout.Button("Reload Factory Config"))
             {
-                if (RtsFactoryManager.Instance != null)
-                {
-                    RtsFactoryManager.Instance.ReloadConfig();
-                    if (SceneSingleton<GameplayUI>.i != null) SceneSingleton<GameplayUI>.i.GameMessage("Horus: Factory config reloaded.");
-                }
+                if (manager == null) HorusToasts.Show("Factory manager is unavailable.");
+                else ReloadFactoryConfig(manager);
             }
 
             if (GUILayout.Button("Force Refresh Game References"))
@@ -1855,6 +1886,8 @@ namespace HorusMod.Core
         {
             GUILayout.Space(5);
             GUILayout.Box("═══ RTS COMMANDER MODE ═══");
+            if (economyManager?.ConfigSaveBlocked == true)
+                GUILayout.Label(BudgetRecovery, HorusTheme.Notice);
 
             var factions = FactionRegistry.factions;
             if (factions == null || factions.Count == 0) return;
@@ -1912,10 +1945,13 @@ namespace HorusMod.Core
                     {
                         GUILayout.BeginHorizontal();
                         GUILayout.Label("Cap:", GUILayout.Width(35));
+                        bool previousEnabled = GUI.enabled;
+                        GUI.enabled = previousEnabled && !economyManager.ConfigSaveBlocked;
                         if (GUILayout.Button("-5", GUILayout.Width(35))) economyManager.AdjustUnitCap(i, -5);
                         if (GUILayout.Button("-1", GUILayout.Width(35))) economyManager.AdjustUnitCap(i, -1);
                         if (GUILayout.Button("+1", GUILayout.Width(35))) economyManager.AdjustUnitCap(i, 1);
                         if (GUILayout.Button("+5", GUILayout.Width(35))) economyManager.AdjustUnitCap(i, 5);
+                        GUI.enabled = previousEnabled;
                         GUILayout.EndHorizontal();
                     }
                 }
@@ -2060,9 +2096,11 @@ namespace HorusMod.Core
             if (!Section("RTS Factories & Production", ref showFactoryTools)) return;
 
             bool paused = economyManager?.CurrentMode == HorusMode.Sandbox;
-            GUILayout.Label(paused ? "Shared factories - paused in Sandbox. Switch to RTS to produce."
-                                   : "Shared factories - switching to Sandbox pauses production.",
-                            paused ? HorusTheme.Notice : HorusTheme.Hint);
+            bool blocked = manager.PresetsReadFailed || manager.SnapshotReadFailed;
+            if (blocked) DrawFactoryFileWarning(manager);
+            else GUILayout.Label(paused ? "Shared factories - paused in Sandbox. Switch to RTS to produce."
+                                        : "Shared factories - switching to Sandbox pauses production.",
+                                 paused ? HorusTheme.Notice : HorusTheme.Hint);
             GUILayout.Label($"Factories System: {(manager.Config.settings.enableFactories ? "Enabled" : "Disabled")}");
             if (!isHost)
             {
@@ -2071,7 +2109,7 @@ namespace HorusMod.Core
 
             if (manager.activeFactories.Count == 0)
             {
-                GUILayout.Label(paused && isHost && !manager.InstancesInitialized
+                GUILayout.Label(!blocked && paused && isHost && !manager.InstancesInitialized
                     ? "Use Load Factories to see saved sites in Sandbox. Entering RTS also loads them automatically."
                     : "No factories loaded.", HorusTheme.Hint);
             }
@@ -2082,7 +2120,7 @@ namespace HorusMod.Core
                 {
                     var factory = manager.activeFactories[i];
                     string prefix = selectedFactory == factory ? "* " : "  ";
-                    string status = !factory.enabled ? "OFF" : paused ? "PAUSED" : "ON";
+                    string status = !factory.enabled ? "OFF" : paused || blocked ? "PAUSED" : "ON";
                     if (GUILayout.Button($"{prefix}{i + 1}. {factory.displayName} ({factory.factionName}) - {status}"))
                     {
                         pendingFactorySelection = factory;
@@ -2092,9 +2130,12 @@ namespace HorusMod.Core
             }
 
             GUILayout.Space(5);
+            bool previousEnabled = GUI.enabled;
+            GUI.enabled = previousEnabled && !blocked;
             DrawSelectedFactoryPanel(manager, isHost);
             GUILayout.Space(5);
             DrawFactoryCreationPanel(manager, presets, isHost);
+            GUI.enabled = previousEnabled;
             GUILayout.Space(5);
             GUILayout.Label("Save keeps sites, queues and timers. A new mission recreates Horus buildings and starts with zero produced units.", HorusTheme.Hint);
             DrawFactoryBulkPanel(manager, isHost);
