@@ -1,4 +1,6 @@
-# Horus Mod Starter v1.2.0 Walkthrough
+# Horus Mod Starter v1.4.4 walkthrough
+
+See the [validation matrix](docs/validation-1.4.4.md) for test coverage and known limits.
 
 ## RTS Commander Mode
 
@@ -7,7 +9,7 @@
 3. In the Horus window, switch from `Sandbox Mode` to `RTS Commander Mode`.
 4. Open `RTS Factories & Production`.
 
-Non-host multiplayer clients can view safe UI state, but real actions show Host-only indicators and are blocked in code.
+Starter targets single player and the local host. The host test ran offline. Remote clients, replication and dedicated servers are unverified.
 
 ## Factory Creation
 
@@ -39,7 +41,7 @@ Spawn paths are type-specific:
 
 - Ground factories spawn ground units in front of the factory exit/door area and sample terrain height while ignoring unit colliders, so they do not appear on top of the visual building.
 - Air factories spawn aircraft at safe altitude near the factory using terrain height as the base.
-- Naval factories use the safe ship spawning path and unique names at ocean level.
+- Naval factories place ships at ocean level. Leave room on open water. Placement does not validate every shoreline.
 - Defense factories spawn stationary-compatible defense units and buildings in validated ground positions near the factory. Defaults include `23mm AAA Emplacement`, `IRM-S1 Emplacement`, `AT-145 Emplacement`, `Guard Tower`, `Pillbox`, and `Radar Station`.
 - Mixed factories choose the correct path per queued unit type.
 
@@ -55,13 +57,13 @@ Spawn paths are type-specific:
 
 - `BepInEx/config/HorusMod/rts_factories.json`: factory presets and default production settings.
 - `BepInEx/config/HorusMod/rts_factory_instances.json`: placed factories, queues, timers, rally points, anchor state, and visual building metadata.
-- `BepInEx/config/HorusMod/rts_economy.json`: budgets, passive income, unit caps, and cost fallbacks.
+- `BepInEx/config/HorusMod/rts_economy.json`: starting budgets, passive income, unit caps and cost overrides.
 
 Use `Load Factories` to replace the current runtime list from disk. Repeated loads do not duplicate the list.
 
 ## Safety Defaults
 
-- Sandbox Mode remains separate from RTS Commander Mode.
-- Group spawning is disabled by default.
-- Ship spawning uses the safe ship path and unique generated names.
-- Factory actions, production ticks, budget edits, save/load, reload, and reset are blocked for non-host clients.
+- Both modes share the factory list. Sandbox pauses production. Entering RTS resets budgets.
+- RTS group purchases are disabled by default.
+- Choose open water for ships.
+- Local authority checks guard placement and factory actions. Live client behavior remains unverified.

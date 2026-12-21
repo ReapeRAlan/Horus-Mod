@@ -3,7 +3,7 @@
 A Game Master/Free Camera utility mod for Nuclear Option (formerly known as Zeus Mod). Horus allows the host or local player to spawn aircraft, vehicles, ships, and buildings in real time.
 
 > [!NOTE]
-> **Horus Starter 1.4.4 release candidate** for Nuclear Option 0.35, based on v1.4.3. We reproduced a placement failure with the original v1.4.3 binary in a local test on Steam build 27525286. The original report did not identify the Horus build or the exact game version.
+> **Horus Starter 1.4.4** for Nuclear Option 0.35, based on v1.4.3. We reproduced a placement failure with the original v1.4.3 binary in a local test on Steam build 27525286. The original report did not identify the Horus build or the exact game version.
 
 Check `BepInEx/LogOutput.log` for **Horus Mod v1.4.4 (local.3)**. See [validation and coverage limits](docs/validation-1.4.4.md). Run `dotnet run --project tests/HorusLogicTests/HorusLogicTests.csproj -c Release` for the offline regression suite.
 
@@ -153,7 +153,7 @@ With no registered factions, RTS displays **No registered factions** and leaves 
 
 **Economy Outpost** generates income. The production presets cover ground, air, naval, defense and mixed queues. **Ground Vehicle Factory** starts with an LCV25 AA (`LightTruck1_AA`) on a 90-second cycle. For ships, face the factory toward open water and leave room ahead and to either side.
 
-Each factory checks its own live production limit. When both the global and per-factory budget options are enabled, insufficient funds pause the timer and a successful spawn deducts the cost. Produced units count toward the faction total, but production does not enforce the faction purchase cap and can exceed it.
+Each factory checks its own live production limit. When both the global and per-factory budget options are enabled, insufficient funds pause the timer and a successful spawn deducts the cost. The balance display rounds to whole credits. For small charges, check the production cost and remaining balance in the Horus log. Produced units count toward the faction total, but production does not enforce the faction purchase cap and can exceed it.
 
 #### Saving and restoring factories
 

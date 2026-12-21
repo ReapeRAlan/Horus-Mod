@@ -1,8 +1,6 @@
 # Changelog
 
-## [Unreleased]
-
-### 1.4.4 — Starter for Nuclear Option 0.35
+## [1.4.4] — Starter for Nuclear Option 0.35
 
 - Restore RTS balances after an in-process mission restart. Wait for a usable faction list, fund late factions once and avoid replaying factory initialization. A missing HQ pauses the affected factories without blocking other factions or budgets.
 - Update placement, aircraft mounts, ordnance and targeting calls for the 0.35 game assemblies. Ignore cargo stations when evaluating weapons.

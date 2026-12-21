@@ -1,8 +1,22 @@
 # Horus Mod Starter 1.4.4 validation
 
-The candidate is based on v1.4.3. The plugin displays **1.4.4**. Check **Horus Mod v1.4.4 (local.3)** at startup or look for DLL product version `1.4.4+local.3`. The plugin was built against Steam build 27525286 for Windows x64 with Unity 6000.3.28f1 and BepInEx 5.4.23.5. The player reported Nuclear Option 0.35.2. The runtime reports 0.35. The exact versions used by the original issue reporter remain unknown.
+Starter v1.4.4 is based on v1.4.3. The packaged DLL is byte-identical to the local.3 retest build. The plugin displays **1.4.4**. Check **Horus Mod v1.4.4 (local.3)** at startup or look for DLL product version `1.4.4+local.3`. The plugin was built against Steam build 27525286 for Windows x64 with Unity 6000.3.28f1 and BepInEx 5.4.23.5. The player reported Nuclear Option 0.35.2. The runtime reports 0.35. The exact versions used by the original issue reporter remain unknown.
 
-## Local.3 mission restart regression
+## Physical retest on local.3
+
+The player restarted Free Flight – Heartland without exiting the game, resetting the economy or switching modes. The results below distinguish the player's observations from the production record and the subsequent calculation.
+
+| Evidence | Result |
+| --- | --- |
+| Player, after Restart Mission | RTS remained selected. Primeva and Boscali each showed 10,000 credits. One Boscali Ground Vehicle Factory was ON with its building present. The timer fell from 77.4 to 65 seconds. |
+| Player, first production cycle | The timer reached zero and returned to about 90 seconds. Live units produced this mission reached one. Boscali showed 1/30. Selecting the icon identified an LCV25 AA. |
+| Player, budget display | Near the end of the cycle and just after production, the display appeared to show 10,213. It subsequently showed 10,226. |
+| Production record | Horus reported a charge of 0.44 credits for the LCV25 AA and a remaining balance of 10,212.98. |
+| Player, cleanup | The player removed only the test factory, saved an empty list and exited normally. |
+
+**Why the charge was hard to see.** The transaction implies a pre-charge balance of approximately 10,213.42. Both that value and 10,212.98 round to 10,213 in the whole-credit display. In this session the faction received 5 credits every five seconds. The factory earned 100 per minute, about 8.33 per five seconds. Adding one of each to 10,212.98 gives about 10,226.31, displayed as 10,226. The two income clocks are independent. The exact timing of each deposit was not logged. The 20-credit test vehicle used below is a synthetic value.
+
+## Automated regression on local.3
 
 The physical local.2 retest found an in-process restart failure. RTS remained selected. The game entered SinglePlayer with zero registered factions. Horus marked the economy initialized without any balances, restored an enabled building and then read zero available funds. The timer stayed at 81.5 seconds remaining. The previous automatic restoration check entered RTS only after the game was ready.
 
@@ -13,7 +27,7 @@ The following checks ran without launching the game.
 - Release build with warnings treated as errors. The binding check resolved 168 types and 559 members against copied references.
 - 222 logic checks with `dotnet run --project tests/HorusLogicTests/HorusLogicTests.csproj -c Release`.
 - 83 simulation checks with `./tests/RtsSimulation/Run.ps1` and .NET 8. The script compiles the economy and relevant sections of the factory manager with a synthetic clock, registry, units and spawning functions. The tests use temporary files and require no game directory.
-- Reproduced the original stall against local.2 in the offline fixture. On local.3, both empty and partial startup rosters recovered. A saved Boscali site resumed with 81.5 seconds left. Exactly one simulated LCV25 AA was tracked and charged 20. The test also checked a real shortage at 19/20, recovery at 20/20, two consecutive restarts, income after a purchase, repeated initialization, Sandbox pause, manual reset and malformed file protection.
+- Reproduced the original stall against local.2 in the offline fixture. On local.3, both empty and partial startup rosters recovered. A saved Boscali site resumed with 81.5 seconds left. Exactly one simulated LCV25 AA was tracked and charged 20. The test also checked a simulated shortage at 19/20, recovery at 20/20, two consecutive restarts, income after a purchase, repeated initialization, Sandbox pause, manual reset and malformed file protection.
 - Compiled the optional `-probeAnchorEarly` player test. It requires an isolated save from `-probeAnchorSave`. It simulates the unload with RTS already active before starting Heartland. It was not run on local.3.
 
 ### Missions without headquarters
@@ -51,17 +65,19 @@ On local.1, a synthetic null budget entry or a missing faction name caused a loo
 - **1.4.3.1 retest.1**. The HLT star toggled independently of its row. Search isolated W/S. A Boscali Ground Vehicle Factory produced one unit and paused in Sandbox. Move, Delete, Tusk inspection and Debug contrast were checked.
 - **Earlier 1.4.3.1**. A ship moved after an order and the player inspected an Alkyon with SEAD and then Tusk. A Sandbox platoon reported four units. Only one was visually confirmed. The RTS group request was rejected under the default setting.
 
-## Repeat on local.3
+## How to repeat the restart test
 
-1. Back up the profile. Check the startup marker. Use a disposable mission and an empty test list. Keep real saves intact.
-2. Open Horus with F9. Use the HLT favorite star, filter and search. Hold W/S in search and check that the view remains still. Clear search and click outside it.
-3. Place HLTs by map and world. Focus each. Check Ctrl+A, Ctrl+D, both release orders, ordinary movement and Delete. Manual flight can still cross terrain. Focus protects the destination only.
-4. Check the RTS and Debug panels for recovery warnings. Use one saved Boscali test factory on Heartland. If starting in Sandbox, load it and enter RTS. Save with time remaining.
-5. Restart the mission without quitting the process. Leave RTS selected. Do not reset, reload factories or switch modes. Confirm both balances appear, the building is present once, and the timer resumes. Verify one charge and one new LCV25 AA at the end of the cycle.
-6. Make a purchase and check that only normal spending and income change the balances. Repeat the mission restart. Keep malformed file tests in a disposable profile.
+1. Back up the profile and use a disposable Heartland mission. Check the startup marker with the game running.
+2. Open F9 and select Boscali. In RTS Commander Mode, use an existing saved Ground Vehicle Factory or arm that preset and place one. Confirm a single entry with its building present. Save with time remaining.
+3. Choose Restart Mission without quitting the process. Leave RTS selected. Do not reset, manually reload factories or switch modes. Check both balances, the building and the countdown.
+4. At the end of the cycle, check the live count and identify the produced unit on the map. For a paid queue, compare the production cost and remaining balance with the displayed amount. Account for rounding and passive income.
+5. Remove only the test site and save the intended list. Keep malformed file tests in a disposable profile.
 
 The regression suite runs with `dotnet run --project tests/HorusLogicTests/HorusLogicTests.csproj -c Release`. The repository includes optional Focus, shortcut and anchor probes in `tests/Offline`. Use their build script with .NET 8 and local game references. They require an isolated RetestLocal copy with a separate HorusTests profile. Test plugins are excluded from the distribution.
 
-## Limits
+## Limits and review findings
 
-Physical and in-player validation on local.3 are pending. Remote clients, replication, dedicated servers, other maps, back-to-back mission transitions, all control bindings, third-party models, all factory queues, all loadouts, combat and saved aircraft preset persistence were not validated. An upward initial Focus pitch was tested only by instrumentation. Factory sites share a file across maps. An attached unit is resolved by name and can be ambiguous. Live produced units are mission-scoped. Back up saves before switching maps or versions.
+- **Network.** No remote client, replication, client permission enforcement over a live network or dedicated server was tested. The only host coverage was an offline host on local.2. The separate 2.0 RC line was outside this review.
+- **Factories.** The physical restart covered one Horus-generated Boscali ground factory in Heartland. Attached sites resolve units by name. A late or ambiguous match can leave the site without an anchor. Optional airbase and carrier detection can miss units registered after the initial scan. A Sandbox-only mission exit without the usual scene unload remains unverified.
+- **Mission scope.** Restart Mission in the same process was physically tested once on local.3. Repeated restarts, partial rosters and absent HQs were simulated. Other maps, map changes and every factory or faction variant remain unverified. Saved sites share one file across maps. Live produced units are mission-scoped.
+- **Controls and vehicles.** An upward initial Focus pitch was covered by instrumentation only. Manual flight can still cross terrain. The tests did not cover all bindings, controllers, third-party models, aircraft loadouts, cargo, combat or saved aircraft preset persistence.

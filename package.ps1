@@ -41,7 +41,7 @@ Copy-Item -LiteralPath $manifestPath -Destination $dir -Force
     id = $metadata.id
     version = $artifact.version
     build = $build
-    channel = 'review'
+    channel = 'stable'
     sourceCommit = $source
     proposedTag = "v$version"
     archive = $name
