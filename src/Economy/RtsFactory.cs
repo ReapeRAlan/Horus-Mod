@@ -37,6 +37,9 @@ namespace HorusMod.Economy
         public int maxActiveProducedUnits;
         public List<Unit> activeProducedUnits = new List<Unit>();
 
+        // Session only. A saved factory or an RTS preset never opts into free production.
+        internal readonly SandboxReinforcements Reinforcements = new SandboxReinforcements();
+
         public bool useRallyPoint;
         public float rallyX;
         public float rallyY;

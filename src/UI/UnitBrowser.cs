@@ -22,10 +22,19 @@ namespace HorusMod.UI
         private static bool pendingSelection;
         private static bool pendingRefresh;
         private static string pendingFavoriteKey;
+        private static readonly List<UnitEntry> recentEntries = new List<UnitEntry>(8);
+        private static int favoritePage;
+        private static int recentPage;
+        private static IReadOnlyList<string> lastRecents;
+        private static string lastFirstKey;
 
         public static void Reset()
         {
             selected = null;
+            favoritePage = recentPage = 0;
+            recentEntries.Clear();
+            lastRecents = null;
+            lastFirstKey = null;
             scroll = Vector2.zero;
             pendingSelectionDefinition = null;
             pendingSelection = false;
@@ -48,6 +57,7 @@ namespace HorusMod.UI
             if (layout && !string.IsNullOrEmpty(pendingFavoriteKey))
             {
                 HorusPrefs.ToggleFavorite(pendingFavoriteKey);
+                favoritePage = 0;
                 pendingFavoriteKey = null;
             }
             if (layout && observedCatalogRevision != UnitCatalog.Revision)
@@ -63,7 +73,22 @@ namespace HorusMod.UI
                 pendingSelectionDefinition = null;
             }
 
-            DrawRecents(manager);
+            if (layout)
+            {
+                var keys = manager.RecentUnits;
+                string firstKey = keys.Count > 0 ? keys[0] : null;
+                if (!ReferenceEquals(lastRecents, keys) || firstKey != lastFirstKey) recentPage = 0;
+                lastRecents = keys;
+                lastFirstKey = firstKey;
+                recentEntries.Clear();
+                foreach (string key in keys)
+                {
+                    UnitEntry entry = UnitCatalog.Find(key);
+                    if (entry?.Def != null) recentEntries.Add(entry);
+                }
+            }
+            DrawShortcuts(manager, "★", UnitCatalog.Query(UnitKind.All, UnitRole.None, "", true), ref favoritePage);
+            DrawShortcuts(manager, "Recent", recentEntries, ref recentPage);
 
             GUILayout.BeginHorizontal();
             GUI.SetNextControlName(HorusTextInputPolicy.Prefix + "CatalogSearch");
@@ -108,6 +133,8 @@ namespace HorusMod.UI
 
             IReadOnlyList<UnitEntry> list = UnitCatalog.Query(kind, roles, capabilityFilter, search, favoritesOnly);
             GUILayout.Label($"{list.Count} definitions · catalog r{UnitCatalog.Revision}", HorusTheme.LabelMuted);
+            if (UnitCatalog.UnavailableCount > 0)
+                GUILayout.Label($"{UnitCatalog.UnavailableCount} unavailable. See the Horus log, then refresh after fixing the content.", HorusTheme.Notice);
             Rect viewport = GUILayoutUtility.GetRect(1f, 225f, GUILayout.ExpandWidth(true));
             float contentHeight = Mathf.Max(viewport.height, list.Count * RowHeight);
             Rect content = new Rect(0f, 0f, Mathf.Max(1f, viewport.width - 18f), contentHeight);
@@ -120,23 +147,29 @@ namespace HorusMod.UI
 
             if (layout && selected == null && manager.ArmedDefinition != null)
                 selected = UnitCatalog.FindByDefinition(manager.ArmedDefinition);
-            DrawDetails(selected);
+            DrawDetails(selected, manager.ShowCatalogPrices);
         }
 
-        private static void DrawRecents(HorusManager manager)
+        private static void DrawShortcuts(HorusManager manager, string label, IReadOnlyList<UnitEntry> entries, ref int page)
         {
-            GUILayout.BeginHorizontal(GUILayout.Height(28f));
-            GUILayout.Label("Recent", HorusTheme.LabelMuted, GUILayout.Width(55f));
-            foreach (string key in HorusPrefs.Recents)
+            if (entries.Count == 0) return;
+            const int slots = 3;
+            const float header = 52f;
+            int pages = (entries.Count + slots - 1) / slots;
+            page = Mathf.Clamp(page, 0, pages - 1);
+            Rect row = GUILayoutUtility.GetRect(1f, 27f, GUILayout.ExpandWidth(true));
+            GUI.Label(new Rect(row.x, row.y, header, 24f), label, HorusTheme.LabelMuted);
+            float buttonWidth = Mathf.Max(1f, (row.width - header - (pages > 1 ? 32f : 0f)) / slots);
+            for (int i = 0; i < slots && page * slots + i < entries.Count; ++i)
             {
-                UnitEntry entry = UnitCatalog.Find(key);
-                if (entry == null) continue;
-                if (HorusWidgets.Ghost(HorusWidgets.Ellipsize(entry.Display, HorusTheme.ButtonGhost, 66f), GUILayout.Width(70f), GUILayout.Height(24f)))
-                {
+                UnitEntry entry = entries[page * slots + i];
+                Rect cell = new Rect(row.x + header + i * buttonWidth, row.y, Mathf.Max(1f, buttonWidth - 3f), 24f);
+                GUIStyle style = manager.ArmedDefinition == entry.Def ? HorusTheme.ChipActive : HorusTheme.ButtonGhost;
+                if (GUI.Button(cell, new GUIContent(HorusWidgets.Ellipsize(entry.Display, style, cell.width - 4f), entry.Display), style))
                     QueueSelection(manager, entry.Def);
-                }
             }
-            GUILayout.EndHorizontal();
+            if (pages > 1 && GUI.Button(new Rect(row.xMax - 31f, row.y, 30f, 24f), "›", HorusTheme.IconButton))
+                page = (page + 1) % pages;
         }
 
         private static void DrawKind(UnitKind value, string label)
@@ -179,9 +212,9 @@ namespace HorusMod.UI
             }
             HorusWidgets.SpriteImage(new Rect(row.x + 5f, row.y + 4f, 24f, 24f), entry.Icon, Color.white);
             Rect price = new Rect(row.xMax - 56f, row.y, 54f, row.height);
-            Rect name = new Rect(row.x + 35f, row.y, Mathf.Max(0f, price.x - row.x - 37f), row.height);
+            Rect name = new Rect(row.x + 35f, row.y, Mathf.Max(0f, (manager.ShowCatalogPrices ? price.x : row.xMax) - row.x - 37f), row.height);
             GUI.Label(name, HorusWidgets.Ellipsize(entry.Display, HorusTheme.Label, name.width - 10f), HorusTheme.Label);
-            GUI.Label(price, $"${entry.Cost:N0}", HorusTheme.ValueRight);
+            if (manager.ShowCatalogPrices) GUI.Label(price, $"${entry.Cost:N0}", HorusTheme.ValueRight);
             if (GUI.Button(favorite, HorusPrefs.IsFavorite(entry.Key) ? "★" : "☆", HorusTheme.IconButton))
                 pendingFavoriteKey = entry.Key;
         }
@@ -194,9 +227,9 @@ namespace HorusMod.UI
             pendingSelection = true;
         }
 
-        private static void DrawDetails(UnitEntry entry)
+        private static void DrawDetails(UnitEntry entry, bool showPrices)
         {
-            if (entry == null) return;
+            if (entry?.Def == null) return;
             GUILayout.BeginVertical(HorusTheme.Card);
             GUILayout.BeginHorizontal();
             Rect icon = GUILayoutUtility.GetRect(48f, 48f, GUILayout.Width(48f), GUILayout.Height(48f));
@@ -206,7 +239,7 @@ namespace HorusMod.UI
             GUILayout.Label(RoleText(entry.Roles), HorusTheme.LabelMuted);
             GUILayout.EndVertical();
             GUILayout.EndHorizontal();
-            HorusWidgets.KeyValue("Cost", $"${entry.Cost:N0}");
+            if (showPrices) HorusWidgets.KeyValue("Cost", $"${entry.Cost:N0}");
             HorusWidgets.KeyValue("Spawn", entry.SpawnKind.ToString());
             HorusWidgets.KeyValue("Surface", entry.PlacementSurface.ToString());
             HorusWidgets.KeyValue("Network", entry.IsNetworkRegistered ? "Registered" : "Lookup only");

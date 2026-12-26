@@ -44,6 +44,17 @@ namespace HorusMod.Data
         private static readonly Dictionary<string, List<UnitEntry>> byDefinitionKey = new Dictionary<string, List<UnitEntry>>(StringComparer.OrdinalIgnoreCase);
         private static readonly Dictionary<string, IReadOnlyList<UnitEntry>> queryCache = new Dictionary<string, IReadOnlyList<UnitEntry>>();
         private static readonly List<CatalogKeyConflict> conflicts = new List<CatalogKeyConflict>();
+        // A broken modded definition should not take the entire browser down.
+        private static readonly Dictionary<int, string> unavailable = new Dictionary<int, string>();
+        private static readonly HashSet<int> reported = new HashSet<int>();
+        internal static int UnavailableCount => unavailable.Count;
+
+        internal static bool IsUnavailable(UnitDefinition definition, out string reason)
+        {
+            reason = null;
+            return definition != null && unavailable.TryGetValue(definition.GetInstanceID(), out reason);
+        }
+
         private static Encyclopedia builtFrom;
         private static ulong builtFingerprint;
         private static bool built;
@@ -122,6 +133,8 @@ namespace HorusMod.Data
 
         public static void Invalidate()
         {
+            unavailable.Clear();
+            reported.Clear();
             built = false;
             builtFrom = null;
             builtFingerprint = 0UL;
@@ -138,6 +151,7 @@ namespace HorusMod.Data
             byDefinitionKey.Clear();
             queryCache.Clear();
             conflicts.Clear();
+            unavailable.Clear();
 
             Encyclopedia encyclopedia = Encyclopedia.i;
             builtFrom = encyclopedia;
@@ -209,8 +223,20 @@ namespace HorusMod.Data
                     keyOrdinals[jsonKey] = ordinal;
                 }
 
-                UnitEntry entry = CreateEntry(definition, candidate.Source, registeredIds.Contains(definition.GetInstanceID()),
-                    includeEventContent, duplicate, ordinal);
+                int id = definition.GetInstanceID();
+                UnitEntry entry;
+                try
+                {
+                    entry = CreateEntry(definition, candidate.Source, registeredIds.Contains(id),
+                        includeEventContent, duplicate, ordinal);
+                }
+                catch (Exception error) when (!(error is OutOfMemoryException))
+                {
+                    string reason = $"Could not inspect '{jsonKey}' from {candidate.Source} ({error.GetType().Name}).";
+                    unavailable[id] = reason;
+                    if (reported.Add(id)) HorusLog.Warning("Catalog", reason + " " + error.Message);
+                    continue;
+                }
                 entries.Add(entry);
                 byKey[entry.Key] = entry;
 

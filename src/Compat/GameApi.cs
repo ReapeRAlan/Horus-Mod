@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using HorusMod.Logging;
+using NuclearOption.SavedMission;
 
 namespace HorusMod.Compat
 {
@@ -29,6 +30,9 @@ namespace HorusMod.Compat
             CheckMethod(typeof(UnitDefinition), "IsAllowed");
             CheckMethod(typeof(Faction), "GetConvoyGroups");
             CheckMethod(typeof(Datum), "WaterPlane");
+            CheckMember(typeof(Datum), "LocalSeaY");
+            CheckMember(typeof(Loadout), "mounts");
+            CheckMember(typeof(HardpointSet), "weaponOptions");
             CheckMember(typeof(Aircraft), "Networkloadout");
             CheckMethod(typeof(DynamicMap), "SelectIcon");
             CheckMethod(typeof(DynamicMap), "DeselectAllIcons");

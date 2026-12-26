@@ -23,9 +23,9 @@ namespace HorusMod.Interaction
 
         private Vector2 rmbDownPos;
         private float rmbDownTime;
-        private bool rmbLookEngaged;
-        private bool rmbStartedOverGui;
-        private bool rmbTracking;
+        private readonly RightGesture right = new RightGesture();
+        private bool wasMapOpen;
+        private System.Action<GlobalPosition> rallyPicked;
         private bool lmbSuppressedByMenu;
         private readonly List<RaycastResult> uiRaycastResults = new List<RaycastResult>(16);
         private Vector2 lmbDownPos;
@@ -43,7 +43,7 @@ namespace HorusMod.Interaction
         public WorldPick Pick { get; private set; }
         public bool MarqueeActive { get; private set; }
         public Rect MarqueeRawScreen { get; private set; }
-        public bool Looking => rmbLookEngaged;
+        public bool Looking => right.Dragging && !wasMapOpen;
         public bool PatrolPlanning => patrolPlanning;
         public HorusGroupOrderTargetMode GroupOrderTargetMode => groupOrderTargetMode;
 
@@ -59,139 +59,189 @@ namespace HorusMod.Interaction
         {
             if (patrolPlanning) CancelPatrolRoute(showToast: false);
             if (groupOrderTargetMode != HorusGroupOrderTargetMode.None) CancelGroupOrderTargeting(showToast: false);
+            rallyPicked = null;
             Tool = tool;
             if (tool == HorusTool.Select) owner.HideGhost();
         }
 
-        public void Update()
+        public void BeginRallyPoint(System.Action<GlobalPosition> confirm)
+        {
+            if (confirm == null) return;
+            owner.CancelPlacement();
+            CancelPointerCapture();
+            HorusContextMenu.Close();
+            SetTool(HorusTool.Rally);
+            rallyPicked = confirm;
+        }
+
+        private void ConfirmRally(GlobalPosition point)
+        {
+            var confirm = rallyPicked;
+            SetTool(HorusTool.Select);
+            confirm?.Invoke(point);
+        }
+
+        public void Update(bool cameraOnly = false)
         {
             bool mapOpen = DynamicMap.mapMaximized;
-            bool allowShortcuts = !owner.IsEditingText;
-            if (allowShortcuts && groupOrderTargetMode != HorusGroupOrderTargetMode.None && Input.GetKeyDown(KeyCode.Escape))
-            {
-                CancelGroupOrderTargeting(showToast: true);
-                overlay.Update(allowShortcuts);
-                return;
-            }
-            if (allowShortcuts && patrolPlanning && HandlePatrolKeyboard())
-            {
-                overlay.Update(allowShortcuts);
-                return;
-            }
-            if (patrolPlanning && mapOpen)
-                CancelPatrolRoute(showToast: true);
-            if (groupOrderTargetMode != HorusGroupOrderTargetMode.None && mapOpen)
-                CancelGroupOrderTargeting(showToast: true);
-            Vector2 scaledGuiMouse = owner.RawScreenToScaledGui(Input.mousePosition);
-            bool overContextMenu = HorusContextMenu.ContainsPoint(scaledGuiMouse);
-
-            // LMB outside a menu dismisses it without leaking through to world
-            // selection. RMB outside dismisses and continues, allowing a context
-            // menu to be relocated with one click instead of two.
-            ContextMenuOutsideClickAction outsideMenuAction = ContextMenuPointerPolicy.Classify(
-                HorusContextMenu.IsOpen, overContextMenu, Input.GetMouseButtonDown(0), Input.GetMouseButtonDown(1));
-            if (outsideMenuAction == ContextMenuOutsideClickAction.DismissAndConsume)
-            {
-                HorusContextMenu.Close();
-                lmbSuppressedByMenu = true;
-            }
-            if (lmbSuppressedByMenu && Input.GetMouseButtonUp(0)) lmbSuppressedByMenu = false;
-            if (outsideMenuAction == ContextMenuOutsideClickAction.DismissAndContinue)
-                HorusContextMenu.Close();
-
-            bool overHorusUi = owner.IsPointerOverHorusUI;
-            bool overGameUi = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
-            bool overSelectionGui = overHorusUi || overGameUi;
-            bool inspectRmbUi = Input.GetMouseButtonDown(1) || Input.GetMouseButtonUp(1) || rmbTracking;
-            bool overRmbGui = overHorusUi || (inspectRmbUi && IsPointerOverInteractiveGameUi(Input.mousePosition));
-
-            if (allowShortcuts) HandleEmergencyAndShortcuts(mapOpen);
-            if (mapOpen)
+            if (mapOpen != wasMapOpen)
             {
                 CancelPointerCapture();
-                // DynamicMap is itself a Unity UI surface, so EventSystem reports it as
-                // "pointer over UI". Only Horus-owned chrome should block map commands.
-                UpdateMap(overHorusUi);
-                overlay.Update(allowShortcuts);
+                wasMapOpen = mapOpen;
+            }
+            if (owner.IsEditingText)
+            {
+                CancelPointerCapture();
+                owner.HideGhost();
+                if (!cameraOnly) overlay.Update(false);
                 return;
             }
 
-            bool tacticalTargeting = patrolPlanning || groupOrderTargetMode != HorusGroupOrderTargetMode.None;
-            bool overTacticalGui = overHorusUi || (tacticalTargeting && IsPointerOverInteractiveGameUi(Input.mousePosition));
-            if (!overSelectionGui || (tacticalTargeting && !overTacticalGui))
+            bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
+            CameraKeys.Update(ctrl, Input.GetKeyDown(KeyCode.A), Input.GetKeyDown(KeyCode.D),
+                Input.GetKey(KeyCode.A), Input.GetKey(KeyCode.D));
+
+            if (cameraOnly)
             {
-                Pick = WorldPick.FromScreen(Input.mousePosition);
-                selection.SetHover(Tool == HorusTool.Select ? Pick.Unit : null);
-                if (Tool == HorusTool.Place) owner.UpdateGhostAt(Pick);
+                if (!mapOpen)
+                {
+                    UpdateRightMouse(false);
+                    owner.UpdateFreeCamera(Looking);
+                }
+                return;
             }
-            else
+
+            bool handledKey = false;
+            if (groupOrderTargetMode != HorusGroupOrderTargetMode.None && Input.GetKeyDown(KeyCode.Escape))
+            {
+                CancelGroupOrderTargeting(showToast: true);
+                handledKey = true;
+            }
+            else if (patrolPlanning && (!mapOpen || Input.GetKeyDown(KeyCode.Escape)))
+                handledKey = HandlePatrolKeyboard();
+            if (handledKey)
+            {
+                CancelPointerCapture();
+                overlay.Update(true);
+                return;
+            }
+
+            Vector2 mouse = owner.RawScreenToScaledGui(Input.mousePosition);
+            var action = ContextMenuPointerPolicy.Classify(HorusContextMenu.IsOpen,
+                HorusContextMenu.ContainsPoint(mouse), Input.GetMouseButtonDown(0), Input.GetMouseButtonDown(1));
+            if (action != ContextMenuOutsideClickAction.None) HorusContextMenu.Close();
+            if (action == ContextMenuOutsideClickAction.DismissAndConsume) lmbSuppressedByMenu = true;
+            if (Input.GetMouseButtonUp(0)) lmbSuppressedByMenu = false;
+
+            bool overHorusUi = owner.IsPointerOverHorusUI;
+            bool targeting = patrolPlanning || groupOrderTargetMode != HorusGroupOrderTargetMode.None;
+            if (Tool == HorusTool.Rally)
+            {
+                if (Input.GetKeyDown(KeyCode.Escape))
+                {
+                    SetTool(HorusTool.Select);
+                    CancelPointerCapture();
+                    overlay.Update(true);
+                    return;
+                }
+            }
+            else if (!targeting) HandleEmergencyAndShortcuts(mapOpen);
+
+            if (mapOpen)
+            {
+                // Suspend the world draft until the map closes. The map is a UI
+                // surface, so only the editor window blocks normal map clicks.
+                owner.HideGhost();
+                if (!targeting) UpdateMap(overHorusUi || lmbSuppressedByMenu);
+                if (patrolPlanning) overlay.SetPatrolDraft(patrolDraft, false, default);
+                overlay.Update(true);
+                return;
+            }
+
+            bool inspectUi = targeting || Input.GetMouseButtonDown(1) || Input.GetMouseButtonUp(1);
+            bool interactive = overHorusUi || (inspectUi && IsPointerOverInteractiveGameUi(Input.mousePosition));
+            bool rightOwned = right.Tracking || Input.GetMouseButtonDown(1) || Input.GetMouseButtonUp(1);
+            bool click = UpdateRightMouse(interactive);
+            owner.UpdateFreeCamera(Looking);
+            if (click)
+            {
+                if (groupOrderTargetMode != HorusGroupOrderTargetMode.None)
+                    CancelGroupOrderTargeting(showToast: true);
+                else if (patrolPlanning)
+                    CancelPatrolRoute(showToast: true);
+                else if (Tool == HorusTool.Rally)
+                    SetTool(HorusTool.Select);
+                else
+                    HandleRightClick();
+            }
+
+            bool blocked = targeting ? interactive :
+                overHorusUi || (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject());
+            if (blocked || rightOwned || lmbSuppressedByMenu)
             {
                 selection.SetHover(null);
-            }
-
-            if (groupOrderTargetMode != HorusGroupOrderTargetMode.None)
-            {
-                if (!overTacticalGui && Input.GetMouseButtonDown(1))
-                {
-                    CancelGroupOrderTargeting(showToast: true);
-                }
-                else if (!overTacticalGui && Input.GetMouseButtonDown(0))
-                {
-                    WorldPick targetPick = HorusGroupOrderTargetPolicy.RequiresUnit(groupOrderTargetMode)
-                        ? WorldPick.WithScreenUnitFallback(Pick, Input.mousePosition)
-                        : Pick;
-                    ExecuteGroupOrderTarget(targetPick);
-                }
-                overlay.Update(allowShortcuts);
+                owner.HideGhost();
+                if (rightOwned || !Input.GetMouseButton(0)) ClearLeftGesture();
+                if (patrolPlanning) overlay.SetPatrolDraft(patrolDraft, false, default);
+                overlay.Update(true);
                 return;
             }
 
-            if (patrolPlanning)
+            // Pick after navigation so the preview and confirmation share a ray.
+            Pick = WorldPick.FromScreen(Input.mousePosition);
+            selection.SetHover(Tool == HorusTool.Select ? Pick.Unit : null);
+            if (Tool == HorusTool.Rally)
             {
-                overlay.SetPatrolDraft(patrolDraft, Pick.Valid, Pick.Point.ToGlobalPosition());
-                if (!overTacticalGui && Input.GetMouseButtonDown(0) && Pick.Valid)
+                if (Input.GetMouseButtonDown(0) && Pick.Valid) ConfirmRally(Pick.Point.ToGlobalPosition());
+            }
+            else if (groupOrderTargetMode != HorusGroupOrderTargetMode.None)
+            {
+                if (Input.GetMouseButtonDown(0))
+                    ExecuteGroupOrderTarget(HorusGroupOrderTargetPolicy.RequiresUnit(groupOrderTargetMode)
+                        ? WorldPick.WithScreenUnitFallback(Pick, Input.mousePosition) : Pick);
+            }
+            else if (patrolPlanning)
+            {
+                if (Input.GetMouseButtonDown(0) && Pick.Valid)
                 {
                     patrolDraft.Add(Pick.Point.ToGlobalPosition());
                     HorusToasts.Show($"Patrol point {patrolDraft.Count} added");
                 }
-                overlay.Update(allowShortcuts);
-                return;
+                overlay.SetPatrolDraft(patrolDraft, Pick.Valid, Pick.Point.ToGlobalPosition());
             }
-
-            UpdateRightMouse(overRmbGui);
-            if (rmbLookEngaged && !Input.GetMouseButton(1) && !Input.GetMouseButtonUp(1))
+            else
             {
-                // Focus changes can swallow MouseUp. Never let a stale drag keep the
-                // game cursor locked after the physical button has been released.
-                CancelPointerCapture();
-            }
-            owner.UpdateFreeCamera(rmbLookEngaged);
-
-            if (!overSelectionGui && !rmbLookEngaged && !lmbSuppressedByMenu)
-            {
+                if (Tool == HorusTool.Place) owner.UpdateGhostAt(Pick);
                 UpdateLeftMouse();
                 if (Input.GetMouseButtonDown(2)) DeleteUnderCursor();
             }
 
-            overlay.Update(allowShortcuts);
+            overlay.Update(true);
+        }
+
+        private void ClearLeftGesture()
+        {
+            lmbTracking = false;
+            lmbDownUnit = null;
+            MarqueeActive = false;
         }
 
         public void Deactivate()
         {
-            CameraKeys.Reset();
             CancelPointerCapture();
-            lmbTracking = false;
-            MarqueeActive = false;
             HorusContextMenu.Close();
+            if (Tool == HorusTool.Rally) SetTool(HorusTool.Select);
             CancelPatrolRoute(showToast: false);
             CancelGroupOrderTargeting(showToast: false);
         }
 
         public void CancelPointerCapture()
         {
-            rmbTracking = false;
-            rmbLookEngaged = false;
-            rmbStartedOverGui = false;
+            right.Reset();
+            ClearLeftGesture();
+            lastClickDefinition = null;
+            CameraKeys.Reset();
+            owner.StopCamera();
             lmbSuppressedByMenu = false;
             owner.SetHorusCursorLock(false);
         }
@@ -304,52 +354,28 @@ namespace HorusMod.Interaction
 
         private static string FormatV(Vector3 v) => $"({v.x:F1},{v.y:F1},{v.z:F1})";
 
-        private void UpdateRightMouse(bool overGui)
+        private bool UpdateRightMouse(bool overGui)
         {
             if (Input.GetMouseButtonDown(1))
             {
                 rmbDownPos = Input.mousePosition;
                 rmbDownTime = Time.unscaledTime;
-                rmbStartedOverGui = overGui;
-                rmbLookEngaged = false;
-                rmbTracking = true;
+                right.Begin(overGui);
             }
-            else if (rmbTracking && Input.GetMouseButton(1) && !rmbLookEngaged && !rmbStartedOverGui)
-            {
-                Vector2 delta = (Vector2)Input.mousePosition - rmbDownPos;
-                if (RmbGestureClassifier.IsDrag(delta.x, delta.y))
-                {
-                    rmbLookEngaged = true;
-                    owner.SetHorusCursorLock(true);
-                }
-            }
-            else if (rmbTracking && Input.GetMouseButtonUp(1))
-            {
-                Vector2 delta = (Vector2)Input.mousePosition - rmbDownPos;
-                float duration = Time.unscaledTime - rmbDownTime;
-                string outcome;
-                int itemCount = 0;
-                WorldPick releasedPick = default;
-                if (rmbLookEngaged)
-                {
-                    owner.SetHorusCursorLock(false);
-                    outcome = "camera-look";
-                }
-                else if (!overGui && !rmbStartedOverGui)
-                {
-                    releasedPick = WorldPick.FromScreen(rmbDownPos);
-                    releasedPick = WorldPick.WithScreenUnitFallback(releasedPick, rmbDownPos);
-                    outcome = OnRightClick(releasedPick, out itemCount);
-                }
-                else outcome = "blocked-by-interactive-ui";
-                HorusLog.Verbose("Input",
-                    $"RMB outcome={outcome} duration={duration:F3}s distance={delta.magnitude:F1}px " +
-                    $"startedBlocked={rmbStartedOverGui} releasedBlocked={overGui} " +
-                    $"pickValid={releasedPick.Valid} unit={(releasedPick.Unit != null ? releasedPick.Unit.unitName : "none")} menuItems={itemCount}.");
-                rmbTracking = false;
-                rmbLookEngaged = false;
-                rmbStartedOverGui = false;
-            }
+            if (!right.Tracking) return false;
+            Vector2 delta = (Vector2)Input.mousePosition - rmbDownPos;
+            if (Input.GetMouseButtonUp(1)) return right.Release(delta.x, delta.y, overGui);
+            if (Input.GetMouseButton(1)) right.Move(delta.x, delta.y);
+            else right.Reset(); // Focus changes can swallow MouseUp.
+            return false;
+        }
+
+        private void HandleRightClick()
+        {
+            WorldPick pick = WorldPick.WithScreenUnitFallback(WorldPick.FromScreen(rmbDownPos), rmbDownPos);
+            string outcome = OnRightClick(pick, out int itemCount);
+            HorusLog.Verbose("Input", $"RMB outcome={outcome} duration={Time.unscaledTime - rmbDownTime:F3}s " +
+                $"pickValid={pick.Valid} unit={(pick.Unit != null ? pick.Unit.unitName : "none")} menuItems={itemCount}.");
         }
 
         private string OnRightClick(WorldPick pick, out int itemCount)
@@ -527,7 +553,7 @@ namespace HorusMod.Interaction
             if (showToast) HorusToasts.Show("Patrol route cancelled");
         }
 
-        private bool IsPointerOverInteractiveGameUi(Vector2 rawScreenPosition)
+        internal bool IsPointerOverInteractiveGameUi(Vector2 rawScreenPosition)
         {
             EventSystem eventSystem = EventSystem.current;
             if (eventSystem == null) return false;
@@ -552,14 +578,23 @@ namespace HorusMod.Interaction
 
         private void UpdateMap(bool overGui)
         {
-            owner.HideGhost();
-            if (overGui) return;
             DynamicMap map = SceneSingleton<DynamicMap>.i;
-            if (map == null || !map.TryGetCursorCoordinates(out GlobalPosition mapPosition)) return;
+            GlobalPosition mapPosition = default;
+            bool valid = !overGui && map != null && map.TryGetCursorCoordinates(out mapPosition);
+            bool click = UpdateRightMouse(!valid);
+            if (!valid || right.Tracking) return;
+            if (click)
+            {
+                if (Tool == HorusTool.Rally) SetTool(HorusTool.Select);
+                else if (Tool == HorusTool.Place || Tool == HorusTool.MapPlace) owner.CancelPlacement();
+                else if (selection.HasSelection) orders.IssueMove(selection.Units, mapPosition, owner.CurrentFormation);
+                return;
+            }
 
             if (Input.GetMouseButtonDown(0))
             {
-                if (Tool == HorusTool.Place || Tool == HorusTool.MapPlace)
+                if (Tool == HorusTool.Rally) ConfirmRally(mapPosition);
+                else if (Tool == HorusTool.Place || Tool == HorusTool.MapPlace)
                 {
                     bool repeat = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
                     Unit spawned = owner.PlaceAtMap(mapPosition);
@@ -575,21 +610,6 @@ namespace HorusMod.Interaction
                     bool add = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
                     bool remove = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
                     selection.Select(nearest, add, remove);
-                }
-            }
-
-            if (Input.GetMouseButtonDown(1))
-            {
-                rmbDownPos = Input.mousePosition;
-                rmbDownTime = Time.unscaledTime;
-            }
-            else if (Input.GetMouseButtonUp(1))
-            {
-                Vector2 delta = (Vector2)Input.mousePosition - rmbDownPos;
-                if (!RmbGestureClassifier.IsDrag(delta.x, delta.y))
-                {
-                    if (selection.HasSelection) orders.IssueMove(selection.Units, mapPosition, owner.CurrentFormation);
-                    else owner.CancelPlacement();
                 }
             }
         }
@@ -627,9 +647,6 @@ namespace HorusMod.Interaction
         {
             bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
             bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
-            CameraKeys.Update(ctrl, Input.GetKeyDown(KeyCode.A), Input.GetKeyDown(KeyCode.D),
-                Input.GetKey(KeyCode.A), Input.GetKey(KeyCode.D));
-
             if (HorusPlugin.HotkeyDeselectUnit != null && Input.GetKeyDown(HorusPlugin.HotkeyDeselectUnit.Value))
             {
                 owner.CancelPlacement();

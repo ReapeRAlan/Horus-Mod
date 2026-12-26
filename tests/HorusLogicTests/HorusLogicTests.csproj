@@ -6,6 +6,9 @@
     <Nullable>disable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../src/Data/FactionRecents.cs" Link="FactionRecents.cs" />
+    <Compile Include="../../src/Placement/ShipPlacementPolicy.cs" Link="ShipPlacementPolicy.cs" />
+    <Compile Include="../../src/Interaction/CameraFlight.cs" Link="CameraFlight.cs" />
     <Compile Include="..\..\src\Interaction\RmbGestureClassifier.cs" Link="RmbGestureClassifier.cs" />
     <Compile Include="..\..\src\Interaction\ContextMenuPointerPolicy.cs" Link="ContextMenuPointerPolicy.cs" />
     <Compile Include="..\..\src\Interaction\HorusTacticalTypes.cs" Link="HorusTacticalTypes.cs" />

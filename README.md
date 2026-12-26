@@ -1,5 +1,8 @@
 # Horus Mod Starter
 
+> [!IMPORTANT]
+> **Director development preview** based on v1.4.5. See the [controls, reinforcement modes and test guide](docs/director-preview.md). These changes are pending in-game validation and are absent from the [stable download](https://github.com/ReapeRAlan/Horus-Mod/releases/latest).
+
 A Game Master/Free Camera utility mod for Nuclear Option (formerly known as Zeus Mod). Horus allows the host or local player to spawn aircraft, vehicles, ships, and buildings in real time.
 
 > [!NOTE]
@@ -13,7 +16,7 @@ Run `./tests/VerifyGameBindings.ps1 -GameDir $game -Plugin ./bin/Release/net472/
 
 ## Features
 - Toggle Horus Mode (Free Camera + UI) with **F9**.
-- Toggle UI visibility with **F10**.
+- Use **F10** for a clean camera view with editor actions suspended.
 - Search and filter the native unit catalog by category, role, favorites, and recent use. Click the star to toggle a favorite. Click the row to arm the unit. While typing, Horus pauses its movement keys and shortcuts. Press Enter or Esc or click outside the field to resume.
 - Spawn selected units at the mouse cursor with **Left Click**.
 - Select units with **Left Click**, add with **Shift + Left Click**, or drag a selection box.
@@ -31,7 +34,7 @@ Run `./tests/VerifyGameBindings.ps1 -GameDir $game -Plugin ./bin/Release/net472/
 - **Ghost preview** shows a semi-transparent preview before placement.
 - **Object yaw rotation before spawning** (slider, presets, and `Alt + Scroll`).
 - **Altitude control** (slider, presets, custom input, and `Ctrl + Scroll`).
-- **Larger steps** with `Shift + Scroll`.
+- **Larger placement steps** by adding Shift to Ctrl or Alt while scrolling.
 - **Grid snapping** (1 m / 5 m / 10 m / 25 m / 50 m / 100 m) for aligned layouts.
 - **Rotation snapping** (1° / 5° / 15° / 45° / 90°).
 - **Snap to ground** for ground units and experimental **align to surface**.
@@ -44,7 +47,7 @@ Run `./tests/VerifyGameBindings.ps1 -GameDir $game -Plugin ./bin/Release/net472/
 - **RTS Commander** adds faction budgets, paid purchases, factory income, production queues and rally points.
 - Horus saves the previous camera, aircraft control and cursor state on entry and attempts to restore them on exit.
 
-## Installation
+## Installation of the stable version
 1. Close Nuclear Option and back up the existing plugins and configuration outside the game folder.
 2. Use [BepInEx 5](https://github.com/BepInEx/BepInEx) for Windows x64. Keep one Horus DLL. Move previous Horus or Zeus versions outside the entire plugin tree.
 3. Extract the `BepInEx` folder from `Horus_Mod_Starter_v1.4.5.zip` into the game folder. Check `BepInEx/plugins/HorusMod/HorusMod.dll` against its adjacent `SHA256SUMS.txt`.
@@ -52,7 +55,7 @@ Run `./tests/VerifyGameBindings.ps1 -GameDir $game -Plugin ./bin/Release/net472/
 ## Controls
 | Control | Action |
 | --- | --- |
-| **F9 / F10** | Toggle Horus mode or hide and show its UI. Both keys are configurable. |
+| **F9 / F10** | Enter or leave Horus / toggle camera-only view. Both keys are configurable. |
 | **Left Click** | Select a unit or place the armed unit or group. Drag to box-select. |
 | **Shift + Left Click** | Toggle a unit in the selection, or keep placement armed. For world selection, hold Shift through mouse release. Two quick clicks on the same unit type can select all visible matches. |
 | **Middle Click** | Delete the unit under the cursor or its selection, subject to [Safe Delete](#safe-delete). |
@@ -63,7 +66,8 @@ Run `./tests/VerifyGameBindings.ps1 -GameDir $game -Plugin ./bin/Release/net472/
 | **Ctrl+A / Ctrl+D** | Select all tracked Horus spawns or duplicate the selection. Press either Ctrl key first. Release the letter before pressing it again to strafe. W and S remain available. |
 | **Ctrl+Z / Ctrl+Y** | Undo or redo supported actions. |
 | **Ctrl+1–9 / 1–9** | Assign or recall a control group. |
-| **W/A/S/D, Q/E** | Move forward, left, back or right and down or up relative to the camera. Hold **Left Shift** to move faster. |
+| **W/A/S/D, Q/E** | Move and descend or climb. Choose world or camera up in Settings. Hold either Shift key to boost. |
+| **Scroll over world** | Adjust camera speed. Settings offers height-based or fixed speed. |
 | **Ctrl + Scroll / Alt + Scroll** | Adjust altitude or yaw. Add Shift for larger steps. |
 | **M** | Toggle the map. |
 
@@ -73,7 +77,7 @@ Run `./tests/VerifyGameBindings.ps1 -GameDir $game -Plugin ./bin/Release/net472/
 
 Open **Place → Placement** to adjust the ghost preview, altitude, yaw, ground snapping, experimental surface alignment, grid spacing and rotation steps. The preview is local to the editor.
 
-**For ships, choose open water.** Horus sets the spawn height from sea level and placement offsets. It can shift a ship away from nearby ships, but it does not check for water or sufficient depth at the final position. This also matters when orienting a naval factory.
+**For ships, choose open water.** Horus sets the spawn height from sea level and placement offsets. The manual preview includes spacing adjustments and tests the final center for land. Unknown depth triggers a warning. Verify hull clearance and draft yourself, including at naval factory exits.
 
 ### Aircraft Loadouts, Liveries, and Hardpoints
 
@@ -144,7 +148,7 @@ By default, Horus can delete only units it spawned in the current session. Terra
 
 ### RTS / Commander Mode
 
-On the **RTS** tab, choose **Sandbox Mode** for free placement or **RTS Commander Mode** for paid placement. Sandbox pauses factory production and income. Entering RTS resets faction budgets. Switching modes within one mission keeps the live factories, production timers and tracked units.
+On the **RTS** tab, choose **Sandbox Mode** for free placement or **RTS Commander Mode** for paid placement. Sandbox pauses paid production and income. The host can start [free reinforcements](docs/director-preview.md#reinforcements-without-an-economy) separately at each site. Entering RTS resets faction budgets. Switching modes within one mission keeps the live factories, production timers and tracked units.
 
 If you restart the mission while RTS is selected, leave the mode unchanged. Horus initializes budgets automatically as the game registers factions. A late faction gets its own balance. Ordinary updates and temporary service interruptions preserve existing purchases. **Reset Match Economy** deliberately resets balances.
 
@@ -157,13 +161,13 @@ With no registered factions, RTS displays **No registered factions** and leaves 
 
 #### RTS Factories & Production
 
-1. Select a playable faction with an active HQ. Open **RTS → RTS Factories & Production** and choose a preset. Automatic registration of airbases and carriers is off by default.
+1. Select a playable faction with an active HQ. Open **RTS → Factories & reinforcements** and choose a preset. Automatic registration of airbases and carriers is off by default.
 2. Select **Arm Factory Placement** and click in the world or on the map. **Create Factory Here** uses the current placement point. **Create Factory From Aimed Unit** attaches the factory to an existing unit.
-3. Select the factory to inspect its status, timer, income and queue. Add compatible catalog entries with **Add Selected Unit To Production Queue**. Remove entries, clear the queue or set a rally point as needed.
+3. Select the factory to inspect its status, timer, income and queue. Add compatible catalog entries with **Add Selected Unit To Production Queue**. Use **Pick rally point** and click the destination on the map or in the world.
 
 **Economy Outpost** generates income. The production presets cover ground, air, naval, defense and mixed queues. **Ground Vehicle Factory** starts with an LCV25 AA (`LightTruck1_AA`) on a 90-second cycle. For ships, face the factory toward open water and leave room ahead and to either side.
 
-Each factory checks its own live production limit. When both the global and per-factory budget options are enabled, insufficient funds pause the timer and a successful spawn deducts the cost. The balance display rounds to whole credits. For small charges, check the production cost and remaining balance in the Horus log. Produced units count toward the faction total, but production does not enforce the faction purchase cap and can exceed it.
+In RTS Commander, each factory checks its own live production limit. When both the global and per-factory budget options are enabled, insufficient funds pause the timer and a successful spawn deducts the cost. The balance display rounds to whole credits. For small charges, check the production cost and remaining balance in the Horus log. Produced units count toward the faction total, but production does not enforce the faction purchase cap and can exceed it.
 
 #### Saving and restoring factories
 

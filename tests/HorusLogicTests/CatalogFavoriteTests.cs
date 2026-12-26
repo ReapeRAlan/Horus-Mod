@@ -1,5 +1,6 @@
 using System;
 using HorusMod.UI;
+using HorusMod.Data;
 
 internal static class CatalogFavoriteTests
 {
@@ -27,6 +28,20 @@ internal static class CatalogFavoriteTests
             check($"catalog star never arms the unit at UI scale {scale}", starOnly);
             check($"catalog name and cost select without favoriting at UI scale {scale}", rowOnly);
         }
+
+        var history = new FactionRecents();
+        string[] global = { "saved" };
+        history.Record(0, "truck");
+        history.Record(1, "ship");
+        history.Record(0, "jet");
+        history.Record(0, "TRUCK");
+        check("recents are distinct per faction and case insensitive",
+            history.Read(0, global).Count == 2 && history.Read(0, global)[0] == "TRUCK" &&
+            history.Read(1, global)[0] == "ship" && history.Read(2, global)[0] == "saved");
+        for (int i = 0; i < 10; i++) history.Record(0, "item" + i);
+        check("only the eight newest entries survive", history.Read(0, global).Count == 8 && history.Read(0, global)[7] == "item2");
+        history.Clear();
+        check("new mission discards faction indices", history.Read(0, global) == global);
 
         var narrow = new CatalogRowLayout(1f);
         check("catalog buttons stay in bounds during the narrow layout pass",

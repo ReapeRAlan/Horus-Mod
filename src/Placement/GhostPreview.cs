@@ -18,6 +18,41 @@ namespace HorusMod.Placement
         private GameObject inactiveHolder;
         private readonly System.Collections.Generic.List<GameObject> ghosts = new System.Collections.Generic.List<GameObject>();
         private UnitDefinition builtDef;
+        private UnitDefinition[] groupDefinitions;
+        private string hintText;
+        private int hintFrame = -1;
+
+        internal bool MatchesSingle(UnitDefinition def) =>
+            groupDefinitions == null && ghosts.Count == 1 && ghosts[0] != null && builtDef == def;
+
+        internal bool MatchesGroup(System.Collections.Generic.List<UnitDefinition> definitions)
+        {
+            if (groupDefinitions == null || groupDefinitions.Length != definitions.Count ||
+                ghosts.Count != definitions.Count) return false;
+            for (int i = 0; i < definitions.Count; i++)
+                if (groupDefinitions[i] != definitions[i] || ghosts[i] == null) return false;
+            return true;
+        }
+
+        internal void SetMemberPose(int i, Vector3 position, Quaternion rotation)
+        {
+            ghosts[i].transform.SetPositionAndRotation(position, rotation);
+        }
+
+        internal void SetPlacementHint(string text, bool blocked = false)
+        {
+            hintFrame = Time.frameCount;
+            hintText = blocked ? "Blocked: " + text : text;
+        }
+
+        internal void DrawPlacementHint()
+        {
+            if (hintFrame != Time.frameCount || string.IsNullOrEmpty(hintText)) return;
+            float width = Mathf.Min(Screen.width, GUI.skin.box.CalcSize(new GUIContent(hintText)).x + 20f);
+            float left = Mathf.Clamp(Input.mousePosition.x + 18f, 0, Screen.width - width);
+            float top = Mathf.Clamp(Screen.height - Input.mousePosition.y + 24f, 0, Mathf.Max(0, Screen.height - 30f));
+            GUI.Box(new Rect(left, top, width, 28f), hintText);
+        }
 
         /// <summary>The definition the current ghost mesh was built from (null if none).</summary>
         public UnitDefinition BuiltDefinition => builtDef;
@@ -91,7 +126,11 @@ namespace HorusMod.Placement
                 for (int i = 0; i < definitions.Count; i++)
                 {
                     var def = definitions[i];
-                    if (def == null || def.unitPrefab == null) continue;
+                    if (def == null || def.unitPrefab == null)
+                    {
+                        Clear();
+                        return false;
+                    }
 
                     GameObject g = UnityEngine.Object.Instantiate(def.unitPrefab, inactiveHolder.transform);
                     g.name = $"HorusGhost_{i}_{def.unitName}";
@@ -106,6 +145,7 @@ namespace HorusMod.Placement
                 }
 
                 builtDef = definitions[0];
+                groupDefinitions = definitions.ToArray();
                 return ghosts.Count > 0;
             }
             catch (Exception ex)
@@ -141,6 +181,7 @@ namespace HorusMod.Placement
 
         public void SetVisible(bool visible)
         {
+            if (!visible) hintText = null;
             for (int i = 0; i < ghosts.Count; i++)
             {
                 if (ghosts[i] != null && ghosts[i].activeSelf != visible)
@@ -162,6 +203,8 @@ namespace HorusMod.Placement
             }
             ghosts.Clear();
             builtDef = null;
+            groupDefinitions = null;
+            hintText = null;
         }
 
         /// <summary>Full teardown including the persistent holder. Call on mod/manager disable.</summary>

@@ -91,6 +91,8 @@ internal static class Program
         TextInputTests.Run(Check, ReadRepoFile);
         FocusViewTests.Run(Check);
         CameraShortcutTests.Run(Check);
+        CameraFlightTests.Run(Check);
+        PlacementTests.Run(Check);
         Console.WriteLine($"Horus logic tests passed: {passed}");
     }
 

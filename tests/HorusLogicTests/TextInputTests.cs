@@ -32,25 +32,34 @@ internal static class TextInputTests
         check("field name without a control is not focus", !focus.IsEditing);
 
         // Verify the Unity integration points that cannot run in this portable test process.
-        string manager = readRepoFile(new[] { "src", "Core", "HorusManager.cs" });
-        int cameraStart = manager.IndexOf("internal void UpdateFreeCamera(", StringComparison.Ordinal);
-        int guard = manager.IndexOf("if (IsEditingText) return;", cameraStart, StringComparison.Ordinal);
+        string camera = readRepoFile(new[] { "src", "Core", "HorusManager_Camera.cs" });
+        int flight = camera.IndexOf("internal void UpdateFreeCamera(", StringComparison.Ordinal);
         check("camera suppresses Rewired axes and W/S before polling",
-            guard > cameraStart &&
-            guard < manager.IndexOf("GameManager.playerInput", cameraStart, StringComparison.Ordinal) &&
-            guard < manager.IndexOf("Input.GetKey(KeyCode.W)", cameraStart, StringComparison.Ordinal) &&
-            guard < manager.IndexOf("Input.GetKey(KeyCode.S)", cameraStart, StringComparison.Ordinal));
+            flight >= 0 && ReturnsBefore(camera.Substring(flight), "if (IsEditingText",
+                "GameManager.playerInput", "Axis(KeyCode.W, KeyCode.S)"));
         string router = readRepoFile(new[] { "src", "Interaction", "HorusInputRouter.cs" });
         check("editing protects selection, group targeting and patrol keys",
-            router.Contains("bool allowShortcuts = !owner.IsEditingText;") &&
-            router.Contains("if (allowShortcuts) HandleEmergencyAndShortcuts(mapOpen);") &&
-            router.Contains("if (allowShortcuts && patrolPlanning && HandlePatrolKeyboard())") &&
-            router.Contains("if (allowShortcuts && groupOrderTargetMode"));
+            ReturnsBefore(router, "if (owner.IsEditingText)", "CameraKeys.Update(", "HandleEmergencyAndShortcuts(mapOpen)",
+                "HandlePatrolKeyboard()", "CancelGroupOrderTargeting(showToast: true)", "UpdateLeftMouse()"));
+        check("camera only returns before editing commands",
+            ReturnsBefore(router, "if (cameraOnly)", "HandlePatrolKeyboard()", "HandleEmergencyAndShortcuts(mapOpen)",
+                "UpdateMap(overHorusUi", "HandleRightClick();", "UpdateLeftMouse()"));
         string browser = readRepoFile(new[] { "src", "UI", "UnitBrowser.cs" });
         string ui = readRepoFile(new[] { "src", "Core", "HorusManager_UI.cs" });
         check("each Horus text field names its IMGUI control before drawing",
             AllFieldsNamed(browser) && AllFieldsNamed(ui) &&
             ui.Contains("textInput.Observe(GUIUtility.keyboardControl, GUI.GetNameOfFocusedControl())"));
+    }
+
+    private static bool ReturnsBefore(string source, string condition, params string[] operations)
+    {
+        int start = source.IndexOf(condition, StringComparison.Ordinal);
+        if (start < 0) return false;
+        int exit = source.IndexOf("return;", start, StringComparison.Ordinal);
+        if (exit < 0) return false;
+        foreach (string operation in operations)
+            if (source.IndexOf(operation, StringComparison.Ordinal) <= exit) return false;
+        return true;
     }
 
     private static bool AllFieldsNamed(string source)

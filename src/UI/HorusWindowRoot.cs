@@ -30,6 +30,7 @@ namespace HorusMod.UI
         public static void ResetActiveTab()
         {
             activeTab = HorusTab.Place;
+            tabScroll[(int)HorusTab.Place] = Vector2.zero;
             pendingActiveTab = null;
         }
 
@@ -85,7 +86,8 @@ namespace HorusMod.UI
                         ? "PATROL"
                         : manager.InputRouter.Tool.ToString().ToUpperInvariant();
             int selection = manager.WorldSelection != null ? manager.WorldSelection.Count : 0;
-            string toast = HorusToasts.Current;
+            string toast = manager.InputRouter?.Tool == HorusMod.Interaction.HorusTool.Rally
+                ? "Rally point · LMB choose · RMB / Esc cancel" : HorusToasts.Current;
             string statusText = string.IsNullOrEmpty(toast)
                 ? $"● {permission}  |  {tool}  |  Sel {selection}  |  Alt {manager.SpawnAltitude:F0}  Yaw {manager.SpawnYaw:F0}°"
                 : $"● {toast}";

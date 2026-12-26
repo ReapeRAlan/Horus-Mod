@@ -9,6 +9,7 @@ internal static class Fixture
 {
     internal static int SpawnCount, VisualCount, EarlyVisuals, Restores, Inits, Budgets;
     internal static Unit ProducedUnit;
+    internal static int Attempts;
     internal static readonly UnitDefinition Vehicle = new() { jsonKey="LightTruck1_AA", unitName="LCV25 AA", value=20f };
     private static int passed;
     private static RtsEconomyManager economy;
@@ -307,6 +308,102 @@ internal static class Fixture
               "missing HQ does not rewrite ownership, enablement or progress");
     }
 
+    private static void SandboxScenario()
+    {
+        SaveAndRestart("sandbox-reinforcements");
+        MissionManager.IsRunning = true;
+        Spawner.i = new Spawner();
+        Encyclopedia.i = new Encyclopedia();
+        AddFaction("Primeva", true);
+        AddFaction("Boscali", true);
+        economy = new RtsEconomyManager();
+        factories = RtsFactoryManager.Instance;
+        Tick(200);
+        Check(Restores == 0 && Budgets == 0 && Inits == 0, "Sandbox never initializes RTS or saved sites");
+        Check(factories.LoadInstances(), "explicitly load legacy site");
+        var site = factories.activeFactories.Single();
+        var order = site.Reinforcements;
+        site.generateIncome = true;
+        site.incomePerMinute = 600;
+        var idle = new RtsFactory { id="idle", factionId=1, factionName="Boscali",
+            productionUnitKeys={"LightTruck1_AA"}, productionIntervalSeconds=1 };
+        factories.activeFactories.Add(idle);
+        Tick(200);
+        Check(!order.Running && SpawnCount == 0 && site.productionTimer == 8.5f, "loaded sites stay off");
+        GameManager.gameState = GameState.Multiplayer;
+        Spawner.i.IsServer = false;
+        Check(!factories.StartReinforcements(site), "client cannot start");
+        Spawner.i.IsServer = true;
+        Check(factories.StartReinforcements(site) && !factories.StartReinforcements(site), "explicit host start once");
+        Tick(59);
+        Check(order.Elapsed == 29.5f && SpawnCount == 0, "first free interval not yet due");
+        Spawner.i.IsServer = false;
+        Tick(100);
+        Spawner.i.IsServer = true;
+        FactionRegistry.HQLookup.Remove(FactionRegistry.factions[1]);
+        Tick(100);
+        FactionRegistry.HQLookup[FactionRegistry.factions[1]] = new FactionHQ();
+        order.Pause();
+        Tick(100);
+        Check(order.Elapsed == 29.5f && SpawnCount == 0 && factories.StartReinforcements(site),
+            "permission loss, missing HQ and pause freeze the same order");
+        Tick(1);
+        Check(SpawnCount == 1 && order.Produced == 1, "first vehicle at 30 s");
+        var first = ProducedUnit;
+        Tick(60);
+        Check(SpawnCount == 2 && order.Produced == 2, "second vehicle at 60 s");
+        Tick(40);
+        Check(SpawnCount == 2 && order.Elapsed == 0f, "full cap freezes clock until 80 s");
+        first.disabled = true;
+        Tick(59);
+        Check(SpawnCount == 2 && order.Elapsed == 29.5f, "third still waiting");
+        Tick(1);
+        Tick(100);
+        Check(SpawnCount == 3 && order.Complete && !order.Running, "only one third vehicle at 110 s");
+        Check(Budgets == 0 && Inits == 0 && economy.GetFactionState(1) == null &&
+            site.productionTimer == 8.5f && idle.productionTimer == 0f && !idle.Reinforcements.Running,
+            "no RTS funds, no income, no other generators and no change to the RTS clock");
+
+        Check(!order.Configure(ReinforcementMode.Batch, 1, 2, 0, 1), "reject zero interval");
+        Check(order.Configure(ReinforcementMode.Repeat, 2, 2, 1, 10) && factories.StartReinforcements(site),
+            "two batches of two");
+        var blocker = new Unit { definition = new UnitDefinition { length = 16f } };
+        blocker.transform.position = new Vector3 { x = 11f };
+        UnitRegistry.allUnits.Add(blocker);
+        Attempts = 0;
+        Tick(5);
+        Check(order.Elapsed == 1f && order.Produced == 0 && Attempts == 1, "blocked exit retains one ready attempt");
+        blocker.transform.position = new Vector3 { x = 16f };
+        Tick(1);
+        Check(order.Produced == 1 && Attempts == 2, "single delayed retry");
+        UnitRegistry.allUnits.Clear();
+        Tick(40);
+        Check(order.Produced == 4 && order.Complete && SpawnCount == 7, "finite repeats stop");
+        Check(order.Configure(ReinforcementMode.Replenish, 7, 2, 1, 10) && factories.StartReinforcements(site),
+            "replenish target");
+        Tick(20);
+        Check(order.Produced == 1, "production stops at target");
+        ProducedUnit.disabled = true;
+        Tick(20);
+        Check(order.Produced == 2, "only one replacement");
+        order.Cancel();
+        Check(site.activeProducedUnits.Count == 7 && !order.Running, "cancel retains live units");
+        Check(order.Configure(ReinforcementMode.Continuous, 1, 2, 1, 9) && factories.StartReinforcements(site),
+            "continuous start");
+        Tick(2);
+        Check(order.Produced == 1 && order.Running, "continuous remains active");
+        Check(factories.SaveInstances() && factories.LoadInstances() &&
+            factories.activeFactories.All(f => !f.Reinforcements.Running), "saved snapshot cannot opt in");
+        site = factories.activeFactories.Single(f => f.id == "site");
+        Check(factories.StartReinforcements(site), "explicit restart");
+        economy.CurrentMode = HorusMode.RtsCommander;
+        economy.PauseForSandbox();
+        Check(site.Reinforcements.Paused, "returning to Sandbox requires explicit resume");
+        MissionManager.IsRunning = false;
+        Tick(1);
+        Check(factories.activeFactories.Count == 0, "Sandbox-only mission clears runtime orders");
+    }
+
     private static void Main()
     {
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
@@ -319,6 +416,7 @@ internal static class Fixture
             IncomeAndSecondRestart();
             MissingAndWrongFaction();
             ProtectionScenario();
+            SandboxScenario();
             Console.WriteLine($"PASS {passed} RTS checks with simulated time and game objects.");
         }
         finally { directory.Delete(true); }

@@ -4,6 +4,7 @@ namespace HorusMod.Interaction
     {
         Select,
         Place,
-        MapPlace
+        MapPlace,
+        Rally
     }
 }

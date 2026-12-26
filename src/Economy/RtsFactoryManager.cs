@@ -90,8 +90,17 @@ namespace HorusMod.Economy
         public void Tick()
         {
             var economyManager = RtsEconomyManager.Instance;
-            if (economyManager == null || economyManager.CurrentMode != HorusMode.RtsCommander) return;
+            if (economyManager == null || !MissionManager.IsRunning || Time.deltaTime <= 0f) return;
             if (PausedForRecovery || config == null || !config.settings.enableFactories) return;
+            if (economyManager.CurrentMode == HorusMode.Sandbox)
+            {
+                if (!config.settings.factoryProductionEnabled || activeFactories.Count == 0 ||
+                    Spawner.i == null || Encyclopedia.i == null || !HorusPermissions.CanSpawn()) return;
+                foreach (var factory in activeFactories)
+                    if (factory?.Reinforcements.Running == true) ProcessFactoryProduction(factory, economyManager);
+                return;
+            }
+            if (economyManager.CurrentMode != HorusMode.RtsCommander) return;
             if (!HorusPermissions.CanSpawn())
             {
                 LogBlocked(null, "tick-permission", "[HORUS RTS] Factory tick skipped: Host only.");
@@ -156,11 +165,34 @@ namespace HorusMod.Economy
             }
         }
 
-        // ─── Anchor Recreation Logic ──────────────────────────────────────────────
+        // The Sandbox order is transient. Only an explicit host action can start it.
+        internal bool StartReinforcements(RtsFactory factory)
+        {
+            if (RtsEconomyManager.Instance?.CurrentMode != HorusMode.Sandbox ||
+                !MissionManager.IsRunning || !HorusPermissions.CanSpawn() ||
+                !CanEditFactory("start reinforcements", factory) || factory.Reinforcements.Running)
+                return false;
+            if (!config.settings.enableFactories || !config.settings.factoryProductionEnabled ||
+                !factory.enabled || !factory.produceUnits || factory.factoryType == RtsFactoryType.Economy ||
+                factory.productionUnitKeys == null || factory.productionUnitKeys.Count == 0)
+            {
+                factory.lastStatus = "Enable the factory and production, then add units to the queue.";
+                return false;
+            }
+            factory.Reinforcements.Start();
+            factory.lastStatus = "Waiting for the first available production tick";
+            return true;
+        }
+
+        internal void PauseReinforcements()
+        {
+            foreach (var factory in activeFactories) factory?.Reinforcements.Pause();
+        }
 
         private void ProcessFactoryProduction(RtsFactory factory, RtsEconomyManager economyManager)
         {
             if (factory == null) return;
+            var order = economyManager.CurrentMode == HorusMode.Sandbox ? factory.Reinforcements : null;
             if (!TryGetFactoryHQ(factory, out _, out string factionReason))
             {
                 factory.lastStatus = factionReason;
@@ -195,10 +227,39 @@ namespace HorusMod.Economy
 
             CleanupProducedUnits(factory);
 
-            if (factory.maxActiveProducedUnits > 0 && factory.activeProducedUnits.Count >= factory.maxActiveProducedUnits)
+            int limit = order?.ActiveLimit(factory.maxActiveProducedUnits) ?? factory.maxActiveProducedUnits;
+            if (limit > 0 && factory.activeProducedUnits.Count >= limit)
             {
-                factory.lastStatus = $"Active unit cap reached ({factory.activeProducedUnits.Count}/{factory.maxActiveProducedUnits})";
+                factory.lastStatus = $"Active unit cap reached ({factory.activeProducedUnits.Count}/{limit})";
                 LogBlocked(factory, "production-cap", "[HORUS RTS] Factory production blocked: active unit cap reached");
+                return;
+            }
+
+            if (order != null)
+            {
+                if (order.QueueIndex >= factory.productionUnitKeys.Count)
+                {
+                    order.Cancel();
+                    factory.lastStatus = "Queue changed. Start a new order.";
+                    return;
+                }
+                if (!order.Advance(Time.deltaTime))
+                {
+                    if (order.Elapsed < order.Interval)
+                        factory.lastStatus = $"Reinforcements in {order.Interval - order.Elapsed:F1}s";
+                    return;
+                }
+                // Failed placement leaves this same queue entry ready to retry.
+                string key = factory.productionUnitKeys[order.QueueIndex];
+                order.RetryLater();
+                var reinforcement = ResolveProductionDefinition(factory, key);
+                if (reinforcement == null) return;
+                factory.lastStatus = $"Waiting for a clear exit: {reinforcement.unitName}";
+                Unit unit = SpawnFactoryUnit(factory, reinforcement);
+                if (unit == null) return;
+                factory.activeProducedUnits.Add(unit);
+                order.ConfirmSpawn(factory.productionUnitKeys.Count);
+                factory.lastStatus = order.Complete ? "Reinforcements complete" : $"Produced {reinforcement.unitName}";
                 return;
             }
 
@@ -348,6 +409,23 @@ namespace HorusMod.Economy
         private static bool IsDeadUnit(Unit unit)
         {
             return unit == null || unit.gameObject == null || unit.disabled || unit.unitState == Unit.UnitState.Destroyed;
+        }
+
+        // Conservative proximity check for free reinforcements, only at delivery time.
+        // The ground resolver checks the factory's actual collider footprint separately.
+        internal static bool ExitClear(Vector3 position, UnitDefinition definition, Unit checkedAnchor = null)
+        {
+            if (UnitRegistry.allUnits == null) return false;
+            float radius = Mathf.Max(2f, Mathf.Max(definition.length, definition.width) * 0.5f);
+            foreach (Unit other in UnitRegistry.allUnits)
+            {
+                if (other == checkedAnchor || IsDeadUnit(other) || other.transform == null) continue;
+                var size = other.definition;
+                float otherRadius = size == null ? 2f : Mathf.Max(2f, Mathf.Max(size.length, size.width) * 0.5f);
+                if (Vector3.Distance(position, other.transform.position) < radius + otherRadius + 2f)
+                    return false;
+            }
+            return true;
         }
 
         private void MarkAnchorDestroyed(RtsFactory factory)
@@ -743,6 +821,8 @@ namespace HorusMod.Economy
                 ? catalogEntry.SpawnKind == SpawnKind.Aircraft
                 : def is AircraftDefinition || def.unitPrefab?.GetComponent<Aircraft>() != null;
             Unit spawned = null;
+            bool freeOrder = factory.Reinforcements.Running &&
+                             RtsEconomyManager.Instance?.CurrentMode == HorusMode.Sandbox;
 
             if (isShip)
             {
@@ -750,6 +830,9 @@ namespace HorusMod.Economy
                 Vector3 spawnLocalPos = factoryLocalPos + forward * spacing + right * UnityEngine.Random.Range(-spacing * 0.35f, spacing * 0.35f);
                 float targetY = Datum.LocalSeaY + def.spawnOffset.y + HorusPlugin.ShipSpawnLift.Value;
                 Vector3 finalPos = new Vector3(spawnLocalPos.x, targetY, spawnLocalPos.z);
+                if (freeOrder && (!ExitClear(finalPos, def) ||
+                    (TrySampleFactoryTerrainHeight(finalPos, out float seaFloor) && seaFloor >= Datum.LocalSeaY)))
+                    return null;
                 GlobalPosition globalPos = finalPos.ToGlobalPosition();
                 LogFactorySpawnPoint(factory, def, finalPos, "naval-sea", spawnYaw);
                 spawned = HorusManager.Instance.SpawnShipSafe(def, globalPos, spawnYaw, faction);
@@ -762,6 +845,7 @@ namespace HorusMod.Economy
                     factoryLocalPos.x + offset.x,
                     baseY + 1000f + def.spawnOffset.y,
                     factoryLocalPos.z + offset.y);
+                if (freeOrder && !ExitClear(airPos, def)) return null;
                 GlobalPosition globalPos = airPos.ToGlobalPosition();
                 string uniqueName = (def.jsonKey ?? "aircraft") + "_" + Guid.NewGuid().ToString("N").Substring(0, 8);
                 LogFactorySpawnPoint(factory, def, airPos, "airborne", spawnYaw);
@@ -789,10 +873,12 @@ namespace HorusMod.Economy
             }
             else
             {
-                Vector3 groundCandidate = GetFactoryGroundSpawnPosition(factory, def, factoryLocalPos, forward, right);
-                Vector3 finalPos = groundCandidate;
+                var groundCandidate = GetFactoryGroundSpawnPosition(factory, def, factoryLocalPos, forward, right, freeOrder);
+                if (!groundCandidate.HasValue) return null;
+                Vector3 finalPos = groundCandidate.Value;
                 if (catalogEntry?.PlacementSurface == PlacementSurface.Sea)
                     finalPos.y = Datum.LocalSeaY + def.spawnOffset.y;
+                if (freeOrder && !ExitClear(finalPos, def, factory.anchorUnit)) return null;
                 GlobalPosition globalPos = finalPos.ToGlobalPosition();
                 string uniqueName = (def.jsonKey ?? "unit") + "_" + Guid.NewGuid().ToString("N").Substring(0, 8);
                 LogFactorySpawnPoint(factory, def, finalPos, "front-ground", spawnYaw);
@@ -841,7 +927,8 @@ namespace HorusMod.Economy
             return spawned;
         }
 
-        private Vector3 GetFactoryGroundSpawnPosition(RtsFactory factory, UnitDefinition def, Vector3 factoryLocalPos, Vector3 forward, Vector3 right)
+        private Vector3? GetFactoryGroundSpawnPosition(RtsFactory factory, UnitDefinition def, Vector3 factoryLocalPos,
+            Vector3 forward, Vector3 right, bool requireClearExit)
         {
             int category = GetFactoryProductionCategory(def);
             bool staticDefense = factory.factoryType == RtsFactoryType.DefenseProduction || category == 3 || category == 4;
@@ -873,6 +960,9 @@ namespace HorusMod.Economy
                 }
             }
 
+            // An automatic Sandbox order can wait instead of forcing a spawn at
+            // an unchecked coordinate or below the surface. Keep legacy RTS behavior.
+            if (requireClearExit) return null;
             Vector3 emergency = factoryLocalPos + forward * (baseDistance + 120f);
             if (TryBuildGroundSpawnWithoutAnchorClearance(def, category, emergency, out Vector3 emergencyPos))
             {
@@ -1421,6 +1511,7 @@ namespace HorusMod.Economy
             if (!CanEditFactory("remove production queue item", factory)) return;
             if (factory == null || factory.productionUnitKeys == null || index < 0 || index >= factory.productionUnitKeys.Count) return;
             string removed = factory.productionUnitKeys[index];
+            factory.Reinforcements.Cancel();
             factory.productionUnitKeys.RemoveAt(index);
             if (factory.productionUnitKeys.Count == 0) factory.currentProductionIndex = 0;
             else if (factory.currentProductionIndex >= factory.productionUnitKeys.Count) factory.currentProductionIndex = 0;
@@ -1431,6 +1522,7 @@ namespace HorusMod.Economy
         public void ClearProductionQueue(RtsFactory factory)
         {
             if (!CanEditFactory("clear production queue", factory)) return;
+            factory.Reinforcements.Cancel();
             if (factory.productionUnitKeys == null) factory.productionUnitKeys = new List<string>();
             factory.productionUnitKeys.Clear();
             factory.currentProductionIndex = 0;
@@ -1441,14 +1533,20 @@ namespace HorusMod.Economy
 
         public void SetRallyPoint(RtsFactory factory, Vector3 localRallyPoint)
         {
-            if (!CanEditFactory("set rally point", factory)) return;
-            var globalRally = localRallyPoint.ToGlobalPosition();
+            TrySetRallyPoint(factory, localRallyPoint.ToGlobalPosition());
+        }
+
+        internal bool TrySetRallyPoint(RtsFactory factory, GlobalPosition globalRally)
+        {
+            if (!MissionManager.IsRunning || !CanEditFactory("set rally point", factory) || factory.anchorDestroyed)
+                return false;
             factory.useRallyPoint = true;
             factory.rallyX = globalRally.x;
             factory.rallyY = globalRally.y;
             factory.rallyZ = globalRally.z;
             HorusLog.Info("Factory", $"[HORUS RTS] Factory rally point set: {factory.displayName} ({factory.rallyX:F1},{factory.rallyY:F1},{factory.rallyZ:F1})");
             SaveInstancesInternal();
+            return true;
         }
 
         public void ClearRallyPoint(RtsFactory factory)

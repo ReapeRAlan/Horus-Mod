@@ -21,6 +21,11 @@ namespace HorusMod
         public static ConfigEntry<KeyCode> HotkeyToggleMode { get; private set; }
         public static ConfigEntry<KeyCode> HotkeyToggleUI { get; private set; }
         public static ConfigEntry<KeyCode> HotkeyDeselectUnit { get; private set; }
+        public static ConfigEntry<bool> AdaptiveSpeed { get; private set; }
+        public static ConfigEntry<bool> WorldVertical { get; private set; }
+        public static ConfigEntry<float> NearSpeed { get; private set; }
+        public static ConfigEntry<float> CruiseSpeed { get; private set; }
+        public static ConfigEntry<float> AccelerationTime { get; private set; }
         public static ConfigEntry<float> UIScale { get; private set; }
         public static ConfigEntry<float> AltitudeStep { get; private set; }
         public static ConfigEntry<float> AltitudeStepLarge { get; private set; }
@@ -79,6 +84,11 @@ namespace HorusMod
             HotkeyToggleMode = Config.Bind("Controls", "ToggleHorusMode", KeyCode.F9, "Key to toggle Horus Mode");
             HotkeyToggleUI = Config.Bind("Controls", "ToggleUI", KeyCode.F10, "Key to toggle the UI");
             HotkeyDeselectUnit = Config.Bind("Controls", "DeselectUnit", KeyCode.Backspace, "Key to deselect the currently selected unit");
+            AdaptiveSpeed = Config.Bind("Camera", "AdaptiveSpeed", true, "Scale free camera speed with height. Disable for the original 800 m/s base speed.");
+            WorldVertical = Config.Bind("Camera", "WorldVertical", true, "Move vertically along world up with Q/E, independent of camera pitch.");
+            NearSpeed = Config.Bind("Camera", "NearSpeed", 24f, "Adaptive speed at 10 m and below, in m/s (1 to 800).");
+            CruiseSpeed = Config.Bind("Camera", "CruiseSpeed", 800f, "Adaptive speed at 1000 m and above, in m/s (NearSpeed to 3200).");
+            AccelerationTime = Config.Bind("Camera", "AccelerationTime", 0f, "Seconds to reach full speed (0 to 1). Releasing movement always stops immediately.");
             UIScale = Config.Bind("UI", "UIScale", 1.0f, "Scale factor for the Horus UI (e.g. 1.0 for 1080p, 1.5 for 1440p, 2.0 for 4K)");
             AltitudeStep = Config.Bind("Placement", "AltitudeStep", 50f, "Altitude change per scroll tick with Ctrl+Scroll (meters)");
             AltitudeStepLarge = Config.Bind("Placement", "AltitudeStepLarge", 500f, "Altitude change per scroll tick with Ctrl+Shift+Scroll (meters)");

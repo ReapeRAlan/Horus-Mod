@@ -147,9 +147,11 @@ namespace HorusMod.UI
 
             if (showHelp)
             {
-                GUI.Box(new Rect(Screen.width - 330f, 24f, 310f, 220f), GUIContent.none, HorusTheme.Card);
-                GUI.Label(new Rect(Screen.width - 316f, 35f, 284f, 198f),
+                GUI.Box(new Rect(Screen.width - 330f, 24f, 310f, 265f), GUIContent.none, HorusTheme.Card);
+                GUI.Label(new Rect(Screen.width - 316f, 35f, 284f, 243f),
                     "<b>HORUS CONTROLS</b>\n" +
+                    "WASD move · Q/E down/up · Shift boost\n" +
+                    "Wheel speed · F10 camera only\n" +
                     "LMB select / place · Shift add / repeat place\n" +
                     "Drag LMB box-select · Ctrl remove\n" +
                     "RMB unit menu / world move · Alt+RMB world menu\n" +
@@ -167,7 +169,7 @@ namespace HorusMod.UI
 
             if (patrolPlanning)
                 GUI.Label(new Rect(Screen.width * 0.5f - 260f, 18f, 520f, 26f),
-                    $"PATROL ROUTE · {patrolDraft.Count} point(s) · LMB add · Backspace undo · Enter confirm · Esc cancel",
+                    $"PATROL ROUTE · {patrolDraft.Count} point(s) · LMB add · Backspace undo · Enter confirm · RMB/Esc cancel",
                     HorusTheme.Pill);
             else if (groupOrderTargetMode != HorusGroupOrderTargetMode.None)
                 GUI.Label(new Rect(Screen.width * 0.5f - 310f, 18f, 620f, 26f),

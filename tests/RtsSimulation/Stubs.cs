@@ -20,11 +20,19 @@ namespace UnityEngine
         public static float Min(float a, float b) => Math.Min(a,b);
         public static float Pow(float a, float b) => MathF.Pow(a,b);
     }
-    public struct Vector3 { public static float Distance(Vector3 a, Vector3 b) => throw new NotSupportedException(); }
+    public struct Vector3
+    {
+        public float x, y, z;
+        public static float Distance(Vector3 a, Vector3 b)
+        {
+            float dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+            return MathF.Sqrt(dx * dx + dy * dy + dz * dz);
+        }
+    }
     public class Transform { public Vector3 position; }
 }
 public readonly record struct GlobalPosition(float x, float y, float z);
-public class UnitDefinition { public string jsonKey; public string unitName; public float value; }
+public class UnitDefinition { public string jsonKey; public string unitName; public float value, length, width; }
 public class ShipDefinition : UnitDefinition { }
 public class Unit
 {
@@ -103,6 +111,8 @@ namespace HorusMod.Economy
 
         private static Unit SpawnFactoryUnit(RtsFactory factory, UnitDefinition def)
         {
+            Fixture.Attempts++;
+            if (factory.Reinforcements.Running && !ExitClear(new Vector3(), def)) return null;
             Fixture.SpawnCount++;
             Fixture.ProducedUnit = new Unit { definition = def, unitName = def.unitName };
             return Fixture.ProducedUnit;

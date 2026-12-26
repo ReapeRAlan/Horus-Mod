@@ -214,6 +214,17 @@ namespace HorusMod.Core
         public static string lastBlockedAction = "None";
         public static string lastLifecycleEvent = "None";
 
+        private readonly FactionRecents recentUnits = new FactionRecents();
+        internal IReadOnlyList<string> RecentUnits => recentUnits.Read(selectedFactionIndex, HorusPrefs.Recents);
+        internal bool ShowCatalogPrices => economyManager?.CurrentMode == HorusMode.RtsCommander;
+
+        private void RecordPlacement(UnitDefinition definition)
+        {
+            string key = UnitCatalog.FindByDefinition(definition)?.Key ?? definition.jsonKey;
+            recentUnits.Record(selectedFactionIndex, key);
+            HorusPrefs.AddRecent(key);
+        }
+
         public HorusSelection WorldSelection => worldSelection;
         public HorusInputRouter InputRouter => inputRouter;
         public HorusOverlay WorldOverlay => worldOverlay;
@@ -296,16 +307,6 @@ namespace HorusMod.Core
             return state;
         }
 
-        public void ToggleUiVisibility()
-        {
-            hideGUI = !hideGUI;
-            if (hideGUI)
-            {
-                textInput.RequestRelease();
-                HorusContextMenu.Close();
-            }
-        }
-
         private void Awake()
         {
             // Singleton guard: if another instance already exists, destroy this duplicate
@@ -348,6 +349,7 @@ namespace HorusMod.Core
 
         private void OnDisable()
         {
+            if (horusActive) ToggleHorusMode();
             textInput.RequestRelease();
             inputRouter?.CancelPointerCapture();
             RestoreGameCursorState();
@@ -389,6 +391,7 @@ namespace HorusMod.Core
             HorusUndo.Clear();
             HorusContextMenu.Close();
             UnitBrowser.Reset();
+            recentUnits.Clear();
             armedDefinitionOverride = null;
             pendingArmDefinition = null;
             armedFactoryPresetName = null;
@@ -471,6 +474,12 @@ namespace HorusMod.Core
             economyManager?.Tick();
             if (HorusPermissions.InMission()) worldOrders?.Tick();
 
+            if (!Application.isFocused)
+            {
+                HorusPerformanceTracker.EndFrameTrace();
+                return;
+            }
+
             if (ToggleKeyPressed(HorusPlugin.HotkeyToggleMode.Value))
             {
                 HorusLog.Verbose("Input", "Toggle Horus Mode key pressed.");
@@ -489,7 +498,7 @@ namespace HorusMod.Core
             {
                 ghost.Clear();
                 horusSpawnedUnits.Clear();
-                inputRouter.Reset();
+                ToggleHorusMode();
                 HorusPerformanceTracker.EndFrameTrace();
                 return;
             }
@@ -535,7 +544,7 @@ namespace HorusMod.Core
             bool clickedOutsideEditor = IsEditingText &&
                 (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1) || Input.GetMouseButtonDown(2)) &&
                 !IsPointerOverHorusUI;
-            inputRouter.Update();
+            inputRouter.Update(hideGUI);
             // A world click may never reach the window's IMGUI callback. Let the router
             // see the click with keyboard shortcuts still suppressed for this frame.
             if (clickedOutsideEditor) textInput.RequestRelease();
@@ -573,88 +582,6 @@ namespace HorusMod.Core
             }
         }
 
-        /// <summary>
-        /// Reads mouse-wheel placement shortcuts. Reads the wheel via the game's own Rewired
-        /// "Zoom View" axis first (reliable here even when Input.mouseScrollDelta reports 0), runs
-        /// before any code that could reset input axes, and never fights the free camera (its zoom
-        /// is suppressed by the Harmony patch while Horus is active).
-        /// Ctrl = altitude, Alt = yaw, Shift = larger step. No modifier leaves placement untouched.
-        /// </summary>
-        private void HandleScrollShortcuts(bool mapOpen)
-        {
-            // Over the Horus window: let GUI scroll views use the wheel.
-            if (isMouseOverGUI || IsEditingText) return;
-
-            // While the map is open, only act if allowed (the map also zooms with the wheel).
-            if (mapOpen && !HorusPlugin.AllowScrollWhileMapOpen.Value) return;
-
-            float scroll = ReadScrollDelta();
-            if (Mathf.Approximately(scroll, 0f)) return;
-
-            bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
-            bool alt = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
-            bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
-
-            if (!ctrl && !alt) return; // plain scroll should not change placement
-
-            float dir = scroll > 0f ? 1f : -1f;
-
-            if (ctrl)
-            {
-                float step = shift ? HorusPlugin.AltitudeStepLarge.Value : HorusPlugin.AltitudeStep.Value;
-                SetSpawnAltitude(Mathf.Round(spawnAltitude + dir * step));
-                HorusLog.Verbose("Input", $"Altitude -> {spawnAltitude:F0} m.");
-            }
-            else // alt
-            {
-                float step = shift ? HorusPlugin.RotationStepLarge.Value : HorusPlugin.RotationStep.Value;
-                spawnYaw = ApplyRotationSnap(NormalizeAngle(spawnYaw + dir * step));
-                yawInputText = spawnYaw.ToString("0");
-                HorusLog.Verbose("Input", $"Yaw -> {spawnYaw:F0}°.");
-            }
-        }
-
-        /// <summary>
-        /// Robust mouse-wheel reader. Primary source is the game's Rewired "Zoom View" axis (the
-        /// mouse wheel in this game); falls back to Unity's mouseScrollDelta and the legacy axis.
-        /// </summary>
-        private float ReadScrollDelta()
-        {
-            float scroll = 0f;
-
-            if (GameManager.playerInput != null)
-            {
-                try { scroll = GameManager.playerInput.GetAxis("Zoom View"); }
-                catch { /* action not present; fall through to Unity input */ }
-            }
-
-            if (Mathf.Approximately(scroll, 0f))
-            {
-                scroll = Input.mouseScrollDelta.y;
-            }
-
-            if (Mathf.Approximately(scroll, 0f) && scrollAxisAvailable)
-            {
-                try { scroll = Input.GetAxis("Mouse ScrollWheel"); }
-                catch { scrollAxisAvailable = false; }
-            }
-
-            if (HorusPlugin.InvertScrollDirection.Value) scroll = -scroll;
-            return scroll;
-        }
-
-        internal void SetHorusCursorLock(bool locked)
-        {
-            cursorLockedByHorus = locked;
-            // Deactivation and scene teardown can call this while normal gameplay owns
-            // the cursor. Never overwrite the game's cursor unless Horus captured it.
-            if (!horusActive && !cursorStateCaptured) return;
-            CursorLockMode desiredLock = locked ? CursorLockMode.Locked : CursorLockMode.None;
-            bool desiredVisible = !locked;
-            if (Cursor.lockState != desiredLock) Cursor.lockState = desiredLock;
-            if (Cursor.visible != desiredVisible) Cursor.visible = desiredVisible;
-        }
-
         private void CaptureGameCursorState()
         {
             if (cursorStateCaptured) return;
@@ -673,87 +600,10 @@ namespace HorusMod.Core
             cursorStateCaptured = false;
         }
 
-        private void OnApplicationFocus(bool focused)
-        {
-            if (!horusActive) return;
-            if (!focused) textInput.RequestRelease();
-            inputRouter?.CancelPointerCapture();
-            if (focused) SetHorusCursorLock(false);
-        }
-
         internal Vector2 RawScreenToScaledGui(Vector2 rawScreen)
         {
             float scale = HorusPlugin.UIScale != null ? Mathf.Max(0.1f, HorusPlugin.UIScale.Value) : 1f;
             return new Vector2(rawScreen.x / scale, (Screen.height - rawScreen.y) / scale);
-        }
-
-        internal void UpdateFreeCamera(bool rotateCamera)
-        {
-            // Both Rewired axes and raw Unity key polling see keystrokes consumed by IMGUI.
-            if (IsEditingText) return;
-            if (rotateCamera)
-            {
-                if (CameraStateManager.i != null && GameManager.playerInput != null)
-                {
-                    Transform camT = CameraStateManager.i.transform;
-                    float pan = GameManager.playerInput.GetAxis("Pan View");
-                    float tilt = GameManager.playerInput.GetAxis("Tilt View");
-                    
-                    if (pan == 0f && tilt == 0f)
-                    {
-                        pan = Input.GetAxis("Mouse X") * 0.5f;
-                        tilt = Input.GetAxis("Mouse Y") * 0.5f;
-                    }
-
-                    float sens = 0.5f * PlayerSettings.viewSensitivity;
-                    float invertPitch = PlayerSettings.viewInvertPitch ? -1f : 1f;
-
-                    rotationX += pan * sens * 3f;
-                    rotationY += tilt * sens * 3f * invertPitch;
-                    
-                    rotationY = Mathf.Clamp(rotationY, -89f, 89f);
-                    camT.rotation = Quaternion.Euler(rotationY, rotationX, 0);
-                }
-            }
-            if (CameraStateManager.i != null)
-            {
-                Transform camT = CameraStateManager.i.transform;
-                Vector3 dir = Vector3.zero;
-                var keys = inputRouter.CameraKeys;
-                
-                if (GameManager.playerInput != null)
-                {
-                    float fwd = GameManager.playerInput.GetAxis("Move Longitudinal");
-                    float right = GameManager.playerInput.GetAxis("Move Lateral");
-                    float up = GameManager.playerInput.GetAxis("Move Vertical");
-                    float rawRight = keys.NeedsRawAxis ? GameManager.playerInput.GetAxisRaw("Move Lateral") : 0f;
-                    right = keys.FilterAxis(right, rawRight);
-                    
-                    if (fwd == 0f && right == 0f && up == 0f)
-                    {
-                        if (Input.GetKey(KeyCode.W)) fwd = 1f;
-                        if (Input.GetKey(KeyCode.S)) fwd = -1f;
-                        right = keys.KeyboardLateral;
-                        if (Input.GetKey(KeyCode.E)) up = 1f;
-                        if (Input.GetKey(KeyCode.Q)) up = -1f;
-                    }
-                    
-                    dir = camT.forward * fwd + camT.right * right + camT.up * up;
-                }
-                else
-                {
-                    if (Input.GetKey(KeyCode.W)) dir += camT.forward;
-                    if (Input.GetKey(KeyCode.S)) dir -= camT.forward;
-                    dir += camT.right * keys.KeyboardLateral;
-                    if (Input.GetKey(KeyCode.E)) dir += camT.up;
-                    if (Input.GetKey(KeyCode.Q)) dir -= camT.up;
-                }
-
-                float currentSpeed = 800f;
-                if (Input.GetKey(KeyCode.LeftShift)) currentSpeed *= 4f;
-
-                camT.position += dir * currentSpeed * Time.unscaledDeltaTime;
-            }
         }
 
         private void ToggleHorusMode()
@@ -768,10 +618,17 @@ namespace HorusMod.Core
                 return;
             }
 
+            if (!horusActive && CameraStateManager.i == null) return;
             horusActive = !horusActive;
             HorusLog.Info("Core", $"[HORUS DEBUG] Horus mode toggled: {horusActive}");
             ExitMapSpawnMode();
-            if (horusActive) CaptureGameCursorState();
+            flight.Reset();
+            if (horusActive)
+            {
+                hideGUI = false;
+                HorusWindowRoot.ResetActiveTab();
+                CaptureGameCursorState();
+            }
             if (!horusActive)
             {
                 textInput.RequestRelease();
@@ -838,7 +695,7 @@ namespace HorusMod.Core
                 CameraStateManager.i.SwitchState(CameraStateManager.i.freeState);
                 CameraStateManager.i.SetFollowingUnit(null);
                 rotationX = CameraStateManager.i.transform.eulerAngles.y;
-                rotationY = CameraStateManager.i.transform.eulerAngles.x;
+                rotationY = Mathf.DeltaAngle(0f, CameraStateManager.i.transform.eulerAngles.x);
             }
             
             HorusLog.Info("Core", $"Horus Mode toggled: {horusActive}");
@@ -903,7 +760,7 @@ namespace HorusMod.Core
 
         private void OnGUI()
         {
-            if (!horusActive) return;
+            if (!horusActive || hideGUI) return;
             HorusTheme.EnsureBuilt();
 
             ClampWindowRect();
@@ -914,6 +771,7 @@ namespace HorusMod.Core
             Matrix4x4 originalMatrix = GUI.matrix;
             GUI.matrix = Matrix4x4.identity;
             worldOverlay?.Draw(inputRouter != null && inputRouter.MarqueeActive, inputRouter != null ? inputRouter.MarqueeRawScreen : default);
+            ghost.DrawPlacementHint();
             if (mapSpawnMode && DynamicMap.mapMaximized) DrawMapSpawnOverlay();
             Vector2 mouseScreenPos = new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y);
 
@@ -923,14 +781,7 @@ namespace HorusMod.Core
                 mouseScreenPos /= scale;
             }
 
-            isMouseOverGUI = (!hideGUI && windowRect.Contains(mouseScreenPos)) || HorusContextMenu.ContainsPoint(mouseScreenPos);
-
-            if (hideGUI)
-            {
-                HorusContextMenu.Draw();
-                GUI.matrix = originalMatrix;
-                return;
-            }
+            isMouseOverGUI = windowRect.Contains(mouseScreenPos) || HorusContextMenu.ContainsPoint(mouseScreenPos);
 
             try
             {
@@ -1007,20 +858,23 @@ namespace HorusMod.Core
             var f = selectedFactory;
             int selectedIndex = manager.activeFactories.IndexOf(f);
             int activeProduced = f.activeProducedUnits != null ? f.activeProducedUnits.Count : 0;
-            float nextIn = Mathf.Max(0f, f.productionIntervalSeconds - f.productionTimer);
+            bool sandbox = economyManager?.CurrentMode == HorusMode.Sandbox;
+            var order = f.Reinforcements;
+            int queueIndex = sandbox ? order.QueueIndex : f.currentProductionIndex;
             string rallyText = f.useRallyPoint ? $"Set ({f.rallyX:F0}, {f.rallyZ:F0})" : "Not Set";
 
             GUILayout.Box($"Factory {selectedIndex + 1}: {f.displayName}");
-            GUILayout.Label($"Selected factory index/name: {selectedIndex + 1}/{manager.activeFactories.Count} - {f.displayName}");
-            GUILayout.Label($"Faction: {f.factionName}");
-            GUILayout.Label($"Type: {f.factoryType}");
-            GUILayout.Label($"Enabled/disabled: {(f.enabled ? "Enabled" : "Disabled")}");
-            GUILayout.Label($"Income per minute: +{f.incomePerMinute:F0}");
-            GUILayout.Label($"Production enabled/disabled: {(f.produceUnits ? "Enabled" : "Disabled")}");
-            GUILayout.Label($"Production interval: {f.productionIntervalSeconds:F0}s");
-            GUILayout.Label($"Next production timer: {nextIn:F1}s");
-            GUILayout.Label($"Live units produced this mission: {activeProduced}");
-            GUILayout.Label($"Max active produced units: {f.maxActiveProducedUnits}");
+            GUILayout.Label($"{f.factionName} · {f.factoryType}");
+            if (sandbox && f.factoryType != RtsFactoryType.Economy)
+                DrawReinforcementControls(manager, f, isHost);
+            if (!sandbox)
+            {
+                GUILayout.Label($"Income per minute: +{f.incomePerMinute:F0}");
+                GUILayout.Label($"Consumes budget: {(f.consumeBudgetForProduction ? "Yes" : "No")}");
+                GUILayout.Label($"Next production: {Mathf.Max(0f, f.productionIntervalSeconds - f.productionTimer):F1}s / {f.productionIntervalSeconds:F0}s");
+            }
+            int limit = sandbox ? order.ActiveLimit(f.maxActiveProducedUnits) : f.maxActiveProducedUnits;
+            GUILayout.Label($"Active units: {activeProduced} / {(limit > 0 ? limit.ToString() : "unlimited")}");
             GUILayout.Label($"Rally point status: {rallyText}");
             GUILayout.Label($"Anchor status: {manager.GetAnchorStatus(f)}", HorusTheme.Hint);
             if (f.isVirtual)
@@ -1036,15 +890,15 @@ namespace HorusMod.Core
                 }
                 GUI.enabled = wasEnabled;
             }
-            GUILayout.Label($"Consumes budget: {(f.consumeBudgetForProduction ? "Yes" : "No")}");
-            string runtimeStatus = economyManager?.CurrentMode == HorusMode.Sandbox
-                ? "Paused in Sandbox" : economyManager?.MatchReady != true
+            string runtimeStatus = !f.enabled ? "Factory disabled" : !f.produceUnits ? "Production disabled"
+                : sandbox && !order.Running ? order.Paused ? "Paused" : order.Complete ? "Complete" : "Off"
+                : !sandbox && economyManager?.MatchReady != true
                 ? economyManager?.MatchUnavailableReason ?? "Economy unavailable"
                 : !manager.TryGetFactoryHQ(f, out _, out string unavailable) ? unavailable
                 : string.IsNullOrEmpty(f.lastStatus) ? "Ready" : f.lastStatus;
             GUILayout.Label($"Runtime status: {runtimeStatus}", HorusTheme.LabelWrap);
 
-            GUILayout.Label($"Production queue (current index: {f.currentProductionIndex}):");
+            GUILayout.Label("Production queue");
             if (f.productionUnitKeys == null || f.productionUnitKeys.Count == 0)
             {
                 GUILayout.Label("  [Empty]");
@@ -1054,7 +908,7 @@ namespace HorusMod.Core
                 if (selectedFactoryQueueIndex >= f.productionUnitKeys.Count) selectedFactoryQueueIndex = 0;
                 for (int qi = 0; qi < f.productionUnitKeys.Count; qi++)
                 {
-                    string current = qi == f.currentProductionIndex ? "> " : "  ";
+                    string current = qi == queueIndex ? "> " : "  ";
                     string selected = qi == selectedFactoryQueueIndex ? "* " : "  ";
                     if (GUILayout.Button($"{selected}{current}{qi + 1}. {f.productionUnitKeys[qi]}"))
                     {
@@ -1068,7 +922,7 @@ namespace HorusMod.Core
                 DrawHostOnlyButton("Enable / Disable Factory");
                 DrawHostOnlyButton("Delete Selected Factory");
                 DrawHostOnlyButton("Add Selected Unit To Production Queue");
-                DrawHostOnlyButton("Set Rally Point From Aim");
+                DrawHostOnlyButton("Pick rally point");
                 return;
             }
 
@@ -1084,7 +938,7 @@ namespace HorusMod.Core
             GUILayout.EndHorizontal();
 
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button(f.consumeBudgetForProduction ? "Free Production" : "Paid Production"))
+            if (!sandbox && GUILayout.Button(f.consumeBudgetForProduction ? "Free Production" : "Paid Production"))
             {
                 manager.SetFactoryConsumesBudget(f, !f.consumeBudgetForProduction);
             }
@@ -1094,24 +948,35 @@ namespace HorusMod.Core
             }
             GUILayout.EndHorizontal();
 
-            if (GUILayout.Button("Set Rally Point From Aim"))
+            if (GUILayout.Button("Pick rally point"))
             {
-                if (TryGetCurrentPlacement(out Vector3 localRally, out _))
+                QueueUiAction(() =>
                 {
-                    manager.SetRallyPoint(f, localRally);
-                    if (SceneSingleton<GameplayUI>.i != null) SceneSingleton<GameplayUI>.i.GameMessage($"Horus: Rally point set for {f.displayName}");
-                }
-                else if (SceneSingleton<GameplayUI>.i != null)
-                {
-                    SceneSingleton<GameplayUI>.i.GameMessage("Horus: No valid rally point.");
-                }
+                    if (!HorusPermissions.CanSpawn() || !manager.activeFactories.Contains(f)) return;
+                    inputRouter.BeginRallyPoint(point =>
+                    {
+                        if (!manager.TrySetRallyPoint(f, point))
+                        {
+                            HorusToasts.Show("Rally point cancelled. Check host permissions and the factory.");
+                            return;
+                        }
+                        HorusToasts.Show($"Rally point set for {f.displayName}");
+                    });
+                    HorusToasts.Show($"Pick a destination for {f.displayName} in the world or on the map");
+                });
             }
 
             if (GUILayout.Button("Clear Rally Point"))
             {
+                if (inputRouter.Tool == HorusTool.Rally) inputRouter.SetTool(HorusTool.Select);
                 manager.ClearRallyPoint(f);
             }
 
+            if (order.Running || order.Paused)
+            {
+                GUILayout.Label("Cancel pending reinforcements in Sandbox before editing this queue.", HorusTheme.Hint);
+                return;
+            }
             UnitDefinition currentSelected = GetSelectedDefinition();
             if (currentSelected != null && GUILayout.Button($"Add Selected Unit To Production Queue ({currentSelected.unitName})"))
             {
@@ -1346,6 +1211,12 @@ namespace HorusMod.Core
             UnitDefinition definition = pendingArmDefinition;
             if (definition == null) return;
             pendingArmDefinition = null;
+            if (UnitCatalog.IsUnavailable(definition, out string reason))
+            {
+                CancelPlacement();
+                HorusToasts.Show(reason);
+                return;
+            }
             armedDefinitionOverride = definition;
             showAircraftCustomizationTools = definition is AircraftDefinition;
             selectedCategoryIndex = GetUnitCategoryIndex(definition);
@@ -1486,7 +1357,14 @@ namespace HorusMod.Core
                 return null;
             }
 
-            SpawnSelectedUnit(GetFinalPlacementPosition(rawPosition, logDiagnostics: true));
+            if (!TryResolveSingle(rawPosition, GetSelectedDefinition(), out Vector3 resolved,
+                out string placementHint, out bool unknownDepth, diagnostics: true))
+            {
+                RejectPlacement(placementHint);
+                return null;
+            }
+            if (unknownDepth) HorusToasts.Show("Ship depth unknown. Verify hull clearance.");
+            SpawnSelectedUnit(resolved);
             lastPlacementConsumed = lastSpawnedUnit != null;
             lastPlacementWasLiveOrdnance = lastSpawnedUnit != null &&
                 FindCatalogEntry(lastSpawnedUnit.definition)?.IsLiveOrdnance == true;
@@ -1502,7 +1380,7 @@ namespace HorusMod.Core
             if (!string.IsNullOrWhiteSpace(preset?.visualBuilding))
                 visualDefinition = factoryManager.ResolveVisualBuildingDefinition(preset.visualBuilding, out _, false);
             if (visualDefinition != null)
-                return GetFinalPlacementPosition(rawPosition, visualDefinition, GetUnitCategoryIndex(visualDefinition));
+                return GetBasePlacementPosition(rawPosition, visualDefinition, GetUnitCategoryIndex(visualDefinition));
 
             Vector3 position = ApplyGridSnap(rawPosition);
             if (TrySampleGroundHeight(position, out float groundY)) position.y = groundY;
@@ -1880,10 +1758,9 @@ namespace HorusMod.Core
         }
 
         /// <summary>
-        /// Unified placement pipeline: grid-snap XZ, add altitude, then ground-snap for ground
-        /// categories. Used by both the ghost preview and the real spawn so they always match.
+        /// Apply grid and altitude before resolving ship separation and checking the final anchor.
         /// </summary>
-        internal Vector3 GetFinalPlacementPosition(Vector3 rawPosition, UnitDefinition def = null, int cat = -1, bool applySpacing = true, bool logDiagnostics = false)
+        private Vector3 GetBasePlacementPosition(Vector3 rawPosition, UnitDefinition def, int cat = -1, bool logDiagnostics = false)
         {
             if (def == null) def = GetSelectedDefinition();
             if (cat < 0) cat = selectedCategoryIndex;
@@ -1900,54 +1777,6 @@ namespace HorusMod.Core
                 float lift = HorusPlugin.ShipSpawnLift.Value;
                 pos.y = GetOceanLevel() + options.Altitude + (def != null ? def.spawnOffset.y : 0f) + lift;
 
-                // Enforce safe distance between ships to prevent overlap/sinking
-                float thisShipLength = (def != null) ? def.length : 150f;
-                if (thisShipLength <= 0f) thisShipLength = 150f;
-
-                if (applySpacing && UnitRegistry.allUnits != null)
-                {
-                    const float SpacingEpsilon = 0.5f;
-                    for (int pass = 0; pass < 5; pass++)
-                    {
-                        bool adjusted = false;
-                        foreach (var otherUnit in UnitRegistry.allUnits)
-                        {
-                            if (otherUnit == null || otherUnit.gameObject == null || otherUnit.disabled) continue;
-                            if (!(otherUnit is Ship otherShip)) continue;
-
-                            float otherShipLength = (otherShip.definition != null) ? otherShip.definition.length : 150f;
-                            if (otherShipLength <= 0f) otherShipLength = 150f;
-
-                            float minSafeDistance = (thisShipLength + otherShipLength) * 0.5f + 25f;
-
-                            Vector3 otherPos = otherShip.transform.position;
-                            float distXZ = Vector2.Distance(new Vector2(pos.x, pos.z), new Vector2(otherPos.x, otherPos.z));
-
-                            if (distXZ < minSafeDistance - 0.01f)
-                            {
-                                Vector3 diff = pos - otherPos;
-                                diff.y = 0f;
-                                Vector3 pushDir = diff.sqrMagnitude > 0.01f ? diff.normalized : otherShip.transform.right;
-                                Vector3 newPos = otherPos + pushDir * (minSafeDistance + SpacingEpsilon);
-                                
-                                if (float.IsNaN(newPos.x) || float.IsNaN(newPos.z) || float.IsInfinity(newPos.x) || float.IsInfinity(newPos.z))
-                                {
-                                    HorusLog.Error("Placement", $"Rejected non-finite spacing result for '{otherShip.unitName}'.");
-                                }
-                                else
-                                {
-                                    Vector2 delta = new Vector2(newPos.x - pos.x, newPos.z - pos.z);
-                                    if (delta.sqrMagnitude < 0.25f) continue;
-                                    pos.x = newPos.x;
-                                    pos.z = newPos.z;
-                                    HorusLog.Trace("Placement", "ShipSpacing", $"Adjusted ship placement to ({pos.x:F1}, {pos.z:F1}); safe distance {minSafeDistance:F1}m.", 1f);
-                                    adjusted = true;
-                                }
-                            }
-                        }
-                        if (!adjusted) break;
-                    }
-                }
                 return pos;
             }
 
@@ -2139,6 +1968,7 @@ namespace HorusMod.Core
         {
             reason = null;
             CatalogEntry entry = FindCatalogEntry(definition);
+            if (UnitCatalog.IsUnavailable(definition, out reason)) return false;
             if (entry == null) return true;
             string key = CatalogIdentity(entry);
 
@@ -2183,6 +2013,7 @@ namespace HorusMod.Core
             }
 
             CatalogEntry entry = FindCatalogEntry(request.Definition);
+            if (UnitCatalog.IsUnavailable(request.Definition, out reason)) return false;
             request.Surface = entry?.PlacementSurface ?? GetPlacementSurface(request.Definition);
             if (entry == null) return true;
             string key = CatalogIdentity(entry);
@@ -2298,7 +2129,7 @@ namespace HorusMod.Core
 
             AddHorusSpawnedUnit(result.Unit);
             HorusUndo.RecordSpawn(result.Unit);
-            HorusPrefs.AddRecent(entry.JsonKey);
+            HorusPrefs.AddRecent(entry.Key);
             if (selectedShip != null)
             {
                 try { selectedShip.RequestRearm(); }
@@ -2365,6 +2196,14 @@ namespace HorusMod.Core
                 }
             }
 
+            Quaternion rot = GetPlacementRotation();
+            if (!TryResolveGroup(centerPos, rot, units, out string placementHint, out bool unknownDepth))
+            {
+                RejectPlacement(placementHint);
+                return;
+            }
+            if (unknownDepth) HorusToasts.Show("Group includes ships with unknown depth. Verify hull clearance.");
+
             // RTS transaction validation
             RtsTransaction tx = null;
             if (economyManager != null && economyManager.CurrentMode == HorusMode.RtsCommander)
@@ -2389,8 +2228,6 @@ namespace HorusMod.Core
 
             FactionHQ hq = GetHQSafe(selectedFactionIndex);
             
-            Quaternion rot = GetPlacementRotation();
-            var offsets = FormationSolver.GetOffsets(units.Count, groupSpacing, CurrentFormation);
             HorusLog.Verbose("Spawn", $"Spawning group of {units.Count} unit(s).");
 
             var spawnedUnits = new List<Unit>();
@@ -2401,11 +2238,7 @@ namespace HorusMod.Core
                 var def = units[i];
                 if (def == null) continue;
                 
-                Vector3 localOffset = rot * offsets[i];
-                Vector3 rawPos = centerPos + localOffset;
-                Vector3 finalPos = GetFinalPlacementPosition(rawPos, def, GetUnitCategoryIndex(def));
-                
-                GlobalPosition globalPos = finalPos.ToGlobalPosition();
+                GlobalPosition globalPos = groupPositions[i].ToGlobalPosition();
                 Unit spawned;
                 int unitCat = GetUnitCategoryIndex(def);
 
@@ -2457,7 +2290,7 @@ namespace HorusMod.Core
                 {
                     spawnedUnits.Add(spawned);
                     HorusUndo.RecordSpawn(spawned);
-                    HorusPrefs.AddRecent(def.jsonKey);
+                    RecordPlacement(def);
                 }
             }
 
@@ -2680,14 +2513,13 @@ namespace HorusMod.Core
 
         public bool TryGetCurrentPlacement(out Vector3 localPos, out float yaw)
         {
-            yaw = spawnYaw;
+            yaw = ApplyRotationSnap(spawnYaw);
             WorldPick pick = inputRouter != null && inputRouter.Pick.Valid
                 ? inputRouter.Pick
                 : WorldPick.FromScreen(Input.mousePosition);
             if (pick.Valid)
             {
-                localPos = GetFinalPlacementPosition(pick.Point);
-                return true;
+                return TryResolveSingle(pick.Point, GetSelectedDefinition(), out localPos, out _, out _);
             }
             localPos = Vector3.zero;
             return false;
@@ -2704,7 +2536,8 @@ namespace HorusMod.Core
 
         internal void UpdateGhostAt(WorldPick pick)
         {
-            if (!ghostPreviewEnabled || !HorusPermissions.CanSpawn())
+            if (!ghostPreviewEnabled || !HorusPermissions.CanSpawn() ||
+                UnitCatalog.IsUnavailable(armedDefinitionOverride, out _))
             {
                 if (ghost.IsBuilt) ghost.Clear();
                 return;
@@ -2720,13 +2553,13 @@ namespace HorusMod.Core
                     var def = RtsFactoryManager.Instance.ResolveVisualBuildingDefinition(visualBuildingName, out resolvedVisual, false);
                     if (def != null)
                     {
-                        if (ghost.BuiltDefinition != def || !ghost.IsBuilt)
+                        if (!ghost.MatchesSingle(def))
                         {
                             if (!ghost.Build(def)) return;
                         }
                         if (pick.Valid)
                         {
-                            ghost.UpdateTransform(GetFinalPlacementPosition(pick.Point, def, 3, false), GetPlacementRotation());
+                            ghost.UpdateTransform(GetBasePlacementPosition(pick.Point, def, GetUnitCategoryIndex(def)), GetPlacementRotation());
                             ghost.SetVisible(true);
                         }
                         else
@@ -2736,6 +2569,9 @@ namespace HorusMod.Core
                         return;
                     }
                 }
+                // A visual-less factory must not inherit the last armed group.
+                if (ghost.IsBuilt) ghost.Clear();
+                return;
             }
 
             if (enableGroupSpawn)
@@ -2748,30 +2584,25 @@ namespace HorusMod.Core
                     return;
                 }
 
-                if (ghost.BuiltDefinition != units[0] || !ghost.IsBuilt)
-                {
-                    if (!ghost.BuildGroup(units))
-                    {
-                        return;
-                    }
-                }
-
                 if (!pick.Valid)
                 {
                     ghost.SetVisible(false);
                     return;
                 }
-
                 Quaternion rot = GetPlacementRotation();
-                var offsets = FormationSolver.GetOffsets(units.Count, groupSpacing, CurrentFormation);
-                
-                var rotatedOffsets = new System.Collections.Generic.List<Vector3>();
-                foreach (var offset in offsets)
+                if (!TryResolveGroup(pick.Point, rot, units, out string groupHint, out _))
                 {
-                    rotatedOffsets.Add(rot * offset);
+                    ghost.SetVisible(false);
+                    ghost.SetPlacementHint(groupHint, true);
+                    return;
                 }
-
-                ghost.UpdateTransformGroup(pick.Point, rot, rotatedOffsets, units, (pos, def) => GetFinalPlacementPosition(pos, def, GetUnitCategoryIndex(def), false));
+                if (!ghost.MatchesGroup(units) && !ghost.BuildGroup(units)) return;
+                for (int i = 0; i < units.Count; i++)
+                {
+                    Quaternion pose = IsShipDefinition(units[i]) ? Quaternion.Euler(0f, rot.eulerAngles.y, 0f) : rot;
+                    ghost.SetMemberPose(i, groupPositions[i], pose);
+                }
+                ghost.SetPlacementHint(groupHint);
                 ghost.SetVisible(true);
             }
             else
@@ -2783,7 +2614,7 @@ namespace HorusMod.Core
                     return;
                 }
 
-                if (ghost.BuiltDefinition != def || !ghost.IsBuilt)
+                if (!ghost.MatchesSingle(def))
                 {
                     if (def == ghostBuildFailedDef)
                     {
@@ -2804,7 +2635,13 @@ namespace HorusMod.Core
                     return;
                 }
 
-                Vector3 ghostPosition = GetFinalPlacementPosition(pick.Point, applySpacing: false);
+                if (!TryResolveSingle(pick.Point, def, out Vector3 ghostPosition, out string hint, out _))
+                {
+                    ghost.SetVisible(false);
+                    ghost.SetPlacementHint(hint, true);
+                    return;
+                }
+                ghost.SetPlacementHint(hint);
                 Quaternion ghostRotation = GetGhostPlacementRotation();
                 if (def is MissileDefinition missileDefinition &&
                     !TryResolveOrdnanceLaunch(missileDefinition, ghostPosition, out ghostPosition,
@@ -3093,7 +2930,7 @@ namespace HorusMod.Core
             {
                 lastSpawnedUnit = spawned;
                 HorusUndo.RecordSpawn(spawned);
-                HorusPrefs.AddRecent(def.jsonKey);
+                RecordPlacement(def);
                 lastSpawnResult = $"Spawned {def.unitName}.";
                 if (!string.IsNullOrEmpty(aircraftFallback)) lastSpawnResult += " " + aircraftFallback;
                 HorusToasts.Show(lastSpawnResult);

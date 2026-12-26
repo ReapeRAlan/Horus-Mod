@@ -18,7 +18,17 @@ namespace HorusMod.Economy
 
         // ─── Current Mode ────────────────────────────────────────────────────────
         public bool GroupPurchasesEnabled => HorusPlugin.AllowGroupPurchasesInRtsMode?.Value != false;
-        public HorusMode CurrentMode { get; set; } = HorusMode.Sandbox;
+        private HorusMode currentMode = HorusMode.Sandbox;
+        public HorusMode CurrentMode
+        {
+            get => currentMode;
+            set
+            {
+                if (currentMode == HorusMode.Sandbox && value != HorusMode.Sandbox)
+                    RtsFactoryManager.Instance?.PauseReinforcements();
+                currentMode = value;
+            }
+        }
         public RtsDeployMode DeployMode { get; set; } = RtsDeployMode.FreePlacementPaid;
 
         // ─── Config ──────────────────────────────────────────────────────────────
@@ -180,7 +190,14 @@ namespace HorusMod.Economy
             // A scene transition can finish before the player opens the overlay.
             if (!MissionManager.IsRunning)
             {
-                if (match.Started) ResetMatch();
+                if (match.Started || RtsFactoryManager.Instance?.InstancesInitialized == true) ResetMatch();
+                return;
+            }
+            if (CurrentMode == HorusMode.Sandbox)
+            {
+                // Sandbox must not initialize faction balances or auto-load saved sites.
+                if (HorusPermissions.InMission() && Spawner.i != null && Encyclopedia.i != null)
+                    RtsFactoryManager.Instance?.Tick();
                 return;
             }
             if (CurrentMode != HorusMode.RtsCommander || !PrepareMatch()) return;
