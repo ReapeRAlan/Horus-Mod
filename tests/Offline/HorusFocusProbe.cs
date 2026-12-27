@@ -204,6 +204,7 @@ public sealed class HorusFocusProbe : BaseUnityPlugin
         cameraRig.transform.SetPositionAndRotation(target.transform.position+Vector3.up*130f,initial);
         Set("rotationX",yaw);
         Set("rotationY",pitch);
+        Call("StopFollowing"); // Each pitch is a new acquisition, not a toggle-off.
         manager.FocusSelection();
     }
 
@@ -224,6 +225,11 @@ public sealed class HorusFocusProbe : BaseUnityPlugin
         bool rigHit=SampleGround(rig.position,out float rigClearance);
         Vector3 line=target-cam.position;
         float angle=Vector3.Angle(cam.forward,line);
+        // A ridge may push the orbit higher than requested. Check the free-camera
+        // angles after release, which should exactly match the last visible pose.
+        Require((bool)typeof(HorusManager).GetProperty("Following",Private).GetValue(manager),"tracking");
+        manager.FocusSelection();
+        Require(!(bool)typeof(HorusManager).GetProperty("Following",Private).GetValue(manager),"released");
         float axisError=Quaternion.Angle(Quaternion.Euler(Get("rotationY"),Get("rotationX"),0),rig.rotation);
         bool sight=!Physics.Raycast(cam.position,line.normalized,Mathf.Max(0f,line.magnitude-3f),Ground,QueryTriggerInteraction.Ignore);
         bool ok=camHit && rigHit && clearance>=2f && rigClearance>=2f && line.magnitude>8f &&

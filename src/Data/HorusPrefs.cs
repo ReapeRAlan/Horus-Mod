@@ -7,7 +7,19 @@ namespace HorusMod.Data
 {
     public static class HorusPrefs
     {
-        public static readonly Rect DefaultWindowRect = new Rect(20f, 20f, 430f, 660f);
+        public static Rect DefaultWindowRect => new Rect(16f, 14f, 425f,
+            Mathf.Max(320f, Screen.height / UI.HorusTheme.UiScale - 28f));
+        private static ConfigEntry<bool> fitDirector;
+        private static ConfigEntry<float> oldX, oldY, oldWidth, oldHeight;
+        public static bool Docked => fitDirector?.Value ?? true;
+        public static Rect PreviousWindow => new Rect(oldX.Value, oldY.Value, oldWidth.Value, oldHeight.Value);
+
+        private static ConfigEntry<bool> contextStrip;
+        public static bool ShowStrip
+        {
+            get => contextStrip?.Value ?? true;
+            set { if (contextStrip != null) contextStrip.Value = value; }
+        }
 
         private static ConfigEntry<float> x;
         private static ConfigEntry<float> y;
@@ -22,10 +34,17 @@ namespace HorusMod.Data
 
         public static void Bind(ConfigFile config)
         {
-            x = config.Bind("Window", "X", DefaultWindowRect.x, "Horus window X position.");
-            y = config.Bind("Window", "Y", DefaultWindowRect.y, "Horus window Y position.");
-            width = config.Bind("Window", "Width", DefaultWindowRect.width, "Horus window width.");
-            height = config.Bind("Window", "Height", DefaultWindowRect.height, "Horus window height.");
+            contextStrip = config.Bind("Window", "ContextStrip", true, "Show placement and selection shortcuts outside the panel.");
+            // Preserve the pre-Director geometry, even on an explicit resize/reset.
+            oldX = config.Bind("Window", "X", 12f, "Previous Horus window X.");
+            oldY = config.Bind("Window", "Y", 12f, "Previous Horus window Y.");
+            oldWidth = config.Bind("Window", "Width", 390f, "Previous Horus width.");
+            oldHeight = config.Bind("Window", "Height", 760f, "Previous Horus height.");
+            fitDirector = config.Bind("Director", "FitPanel", true, "Use the full height side panel.");
+            x = config.Bind("Director", "X", 16f, "Panel X.");
+            y = config.Bind("Director", "Y", 14f, "Panel Y.");
+            width = config.Bind("Director", "Width", 425f, "Panel width.");
+            height = config.Bind("Director", "Height", 760f, "Panel height.");
             favoriteKeys = config.Bind("Browser", "Favorites", "", "Semicolon-delimited UnitDefinition jsonKeys.");
             recentKeys = config.Bind("Browser", "Recent", "", "Most recently spawned UnitDefinition jsonKeys.");
             LoadSet(favoriteKeys.Value, favorites);
@@ -36,13 +55,14 @@ namespace HorusMod.Data
 
         public static Rect LoadWindow()
         {
-            if (x == null) return DefaultWindowRect;
+            if (x == null || Docked) return DefaultWindowRect;
             return new Rect(x.Value, y.Value, Mathf.Max(360f, width.Value), Mathf.Max(320f, height.Value));
         }
 
         public static void SaveWindow(Rect rect)
         {
             if (x == null) return;
+            fitDirector.Value = false;
             x.Value = rect.x;
             y.Value = rect.y;
             width.Value = rect.width;
@@ -51,7 +71,7 @@ namespace HorusMod.Data
 
         public static Rect ResetWindow()
         {
-            SaveWindow(DefaultWindowRect);
+            if (fitDirector != null) fitDirector.Value = true;
             return DefaultWindowRect;
         }
 

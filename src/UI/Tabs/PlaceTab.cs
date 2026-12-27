@@ -8,7 +8,6 @@ namespace HorusMod.UI.Tabs
         {
             manager.DrawFactionSelector();
             UnitBrowser.Draw(manager);
-            manager.DrawPlaceConfiguration();
         }
     }
 }

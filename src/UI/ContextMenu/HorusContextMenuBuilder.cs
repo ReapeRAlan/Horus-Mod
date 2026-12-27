@@ -99,7 +99,10 @@ namespace HorusMod.UI.ContextMenu
                 Submenu = BuildSkills(units, allowed, denied)
             });
             items.Add(ContextMenuItem.Sep());
-            items.Add(new ContextMenuItem { Label = "Focus Camera", Shortcut = "F", OnClick = manager.FocusSelection });
+            items.Add(new ContextMenuItem { Label = manager.Following ? "Release camera" : "Follow selection", Shortcut = "F", OnClick = manager.FocusSelection });
+            if (!targetContext && units.Count == 1 && selection.Contains(units[0]) &&
+                (units[0] is GroundVehicle || units[0] is Ship || units[0] is Aircraft))
+                items.Add(manager.DirectControlItem(units[0]));
             items.Add(Gated("Duplicate", "Ctrl+D", allowed && !containsLiveOrdnance,
                 containsLiveOrdnance ? "Live ordnance cannot be duplicated" : denied, manager.DuplicateSelection));
             items.Add(ContextMenuItem.Sep());
@@ -161,7 +164,7 @@ namespace HorusMod.UI.ContextMenu
                     Submenu = BuildRules(orders, units, allowed, denied)
                 },
                 ContextMenuItem.Sep(),
-                new ContextMenuItem { Label = "Focus Camera", Shortcut = "F", OnClick = manager.FocusSelection }
+                new ContextMenuItem { Label = manager.Following ? "Release camera" : "Follow selection", Shortcut = "F", OnClick = manager.FocusSelection }
             };
             return items;
         }

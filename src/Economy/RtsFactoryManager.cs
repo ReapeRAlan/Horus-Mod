@@ -96,8 +96,19 @@ namespace HorusMod.Economy
             {
                 if (!config.settings.factoryProductionEnabled || activeFactories.Count == 0 ||
                     Spawner.i == null || Encyclopedia.i == null || !HorusPermissions.CanSpawn()) return;
+                // An explicit load can precede HQ registration. Recover its building
+                // without loading other sites, granting funds or starting any orders.
+                RetryMissingAnchors();
+                // Finished or paused batches still have a live roster on the map.
+                // Dead outputs must free their slots even with no next delivery.
+                cleanupAccumulator += Time.deltaTime;
+                bool cleanIdle = cleanupAccumulator >= CleanupSeconds;
+                if (cleanIdle) cleanupAccumulator = 0f;
                 foreach (var factory in activeFactories)
+                {
                     if (factory?.Reinforcements.Running == true) ProcessFactoryProduction(factory, economyManager);
+                    else if (cleanIdle) CleanupProducedUnits(factory);
+                }
                 return;
             }
             if (economyManager.CurrentMode != HorusMode.RtsCommander) return;
@@ -114,13 +125,7 @@ namespace HorusMod.Economy
                 CleanupProducedUnits();
             }
 
-            // 0. Auto-recreate virtual factory visual anchors if they are missing
-            float retryNow = Time.unscaledTime;
-            if (activeFactories.Any(f => f != null && f.isVirtual && f.anchorUnit == null &&
-                !f.anchorDestroyed && retryNow >= f.nextAnchorRetryTime))
-            {
-                RecreateVirtualFactoryAnchors();
-            }
+            RetryMissingAnchors();
 
             // 1. Income Tick
             if (config.settings.factoryIncomeEnabled)
@@ -231,9 +236,14 @@ namespace HorusMod.Economy
             if (limit > 0 && factory.activeProducedUnits.Count >= limit)
             {
                 factory.lastStatus = $"Active unit cap reached ({factory.activeProducedUnits.Count}/{limit})";
-                LogBlocked(factory, "production-cap", "[HORUS RTS] Factory production blocked: active unit cap reached");
+                if (factory.announcedFullLimit != limit)
+                {
+                    factory.announcedFullLimit = limit;
+                    HorusLog.Info("Factory", $"[HORUS RTS] Factory at capacity: site={factory.id} faction={factory.factionName} live={factory.activeProducedUnits.Count} limit={limit}");
+                }
                 return;
             }
+            factory.announcedFullLimit = 0;
 
             if (order != null)
             {
@@ -260,6 +270,7 @@ namespace HorusMod.Economy
                 factory.activeProducedUnits.Add(unit);
                 order.ConfirmSpawn(factory.productionUnitKeys.Count);
                 factory.lastStatus = order.Complete ? "Reinforcements complete" : $"Produced {reinforcement.unitName}";
+                HorusLog.Info("Factory", $"Sandbox delivery: {reinforcement.unitName} / {factory.factionName} / site={factory.id} live={factory.activeProducedUnits.Count} limit={limit}");
                 return;
             }
 
@@ -294,23 +305,32 @@ namespace HorusMod.Economy
                 }
             }
 
-            factory.productionTimer += Time.deltaTime;
+            if (factory.productionRetryDelay > 0f)
+            {
+                factory.productionRetryDelay = Mathf.Max(0f, factory.productionRetryDelay - Time.deltaTime);
+                if (factory.productionRetryDelay > 0f) return;
+            }
             float interval = Mathf.Max(1f, factory.productionIntervalSeconds);
+            factory.productionTimer = Mathf.Min(interval, factory.productionTimer + Time.deltaTime);
             if (factory.productionTimer < interval)
             {
                 factory.lastStatus = $"Building {def.unitName}: {factory.productionTimer:F0}/{interval:F0}s";
                 return;
             }
 
-            factory.productionTimer = 0f;
+            // Retain one completed unit, not a backlog. A blocked delivery must
+            // not restart a 90-180 s build or debit the faction on failed attempts.
+            factory.lastStatus = $"Waiting for a clear exit: {def.unitName}";
+            factory.productionRetryDelay = 2f;
             Unit spawned = SpawnFactoryUnit(factory, def);
             if (spawned == null)
             {
-                factory.lastStatus = $"Spawn failed: {def.unitName}";
-                HorusLog.Error("Factory", $"[HORUS RTS] Factory production failed: failed spawn for '{def.unitName}' from {factory.displayName}");
+                LogBlocked(factory, "production-retry", $"[HORUS RTS] {factory.displayName}: {factory.lastStatus}. Retrying in 2s.");
                 return;
             }
 
+            factory.productionRetryDelay = 0f;
+            factory.productionTimer = 0f;
             factory.activeProducedUnits.Add(spawned);
 
             var factionState = economyManager.GetFactionState(factory.factionId);
@@ -327,7 +347,7 @@ namespace HorusMod.Economy
 
             float remainingBudget = economyManager.GetBudget(factory.factionId);
             factory.lastStatus = $"Produced {def.unitName}";
-            HorusLog.Info("Factory", $"[HORUS RTS] Factory produced: {def.unitName} cost={(consumes ? cost : 0f):F2} remaining={remainingBudget:F2}");
+            HorusLog.Info("Factory", $"[HORUS RTS] Factory produced: {def.unitName} site={factory.id} faction={factory.factionName} live={factory.activeProducedUnits.Count} cost={(consumes ? cost : 0f):F2} remaining={remainingBudget:F2}");
             AdvanceQueue(factory);
         }
 
@@ -383,7 +403,9 @@ namespace HorusMod.Economy
                 return false;
             }
 
-            if (factory.anchorUnit != null && IsDeadUnit(factory.anchorUnit))
+            // Unity compares a destroyed object equal to null, unlike an anchor
+            // that has never been instantiated in this mission.
+            if (!ReferenceEquals(factory.anchorUnit, null) && IsDeadUnit(factory.anchorUnit))
             {
                 if (markDestroyed) MarkAnchorDestroyed(factory);
                 reason = "anchor destroyed";
@@ -406,23 +428,24 @@ namespace HorusMod.Economy
             return true;
         }
 
-        private static bool IsDeadUnit(Unit unit)
+        internal static bool IsDeadUnit(Unit unit)
         {
             return unit == null || unit.gameObject == null || unit.disabled || unit.unitState == Unit.UnitState.Destroyed;
         }
 
-        // Conservative proximity check for free reinforcements, only at delivery time.
+        private static float ExitRadius(UnitDefinition def) =>
+            def == null ? 2f : Mathf.Max(2f, Mathf.Max(def.length, def.width) * 0.5f);
+
+        // Conservative proximity check for both modes, only at delivery time.
         // The ground resolver checks the factory's actual collider footprint separately.
         internal static bool ExitClear(Vector3 position, UnitDefinition definition, Unit checkedAnchor = null)
         {
             if (UnitRegistry.allUnits == null) return false;
-            float radius = Mathf.Max(2f, Mathf.Max(definition.length, definition.width) * 0.5f);
+            float radius = ExitRadius(definition);
             foreach (Unit other in UnitRegistry.allUnits)
             {
                 if (other == checkedAnchor || IsDeadUnit(other) || other.transform == null) continue;
-                var size = other.definition;
-                float otherRadius = size == null ? 2f : Mathf.Max(2f, Mathf.Max(size.length, size.width) * 0.5f);
-                if (Vector3.Distance(position, other.transform.position) < radius + otherRadius + 2f)
+                if (Vector3.Distance(position, other.transform.position) < radius + ExitRadius(other.definition) + 2f)
                     return false;
             }
             return true;
@@ -450,6 +473,18 @@ namespace HorusMod.Economy
             HorusLog.Info("Factory", message);
         }
 
+        private void RetryMissingAnchors()
+        {
+            foreach (var site in activeFactories)
+            {
+                if (site == null || !site.isVirtual || site.anchorDestroyed ||
+                    site.anchorUnit != null || string.IsNullOrEmpty(site.visualBuilding) ||
+                    Time.unscaledTime < site.nextAnchorRetryTime) continue;
+                RecreateVirtualFactoryAnchors();
+                return;
+            }
+        }
+
         public void RecreateVirtualFactoryAnchors()
         {
             if (PausedForRecovery) return;
@@ -470,8 +505,11 @@ namespace HorusMod.Economy
                 if (factory.anchorDestroyed) continue;
                 if (Time.unscaledTime < factory.nextAnchorRetryTime) continue;
 
-                // If anchorUnit is already set and alive, skip
-                if (factory.anchorUnit != null && !IsDeadUnit(factory.anchorUnit)) continue;
+                if (!ReferenceEquals(factory.anchorUnit, null))
+                {
+                    if (IsDeadUnit(factory.anchorUnit)) MarkAnchorDestroyed(factory);
+                    continue;
+                }
 
                 if (!TryGetFactoryHQ(factory, out FactionHQ hq, out string unavailable))
                 {
@@ -821,18 +859,13 @@ namespace HorusMod.Economy
                 ? catalogEntry.SpawnKind == SpawnKind.Aircraft
                 : def is AircraftDefinition || def.unitPrefab?.GetComponent<Aircraft>() != null;
             Unit spawned = null;
-            bool freeOrder = factory.Reinforcements.Running &&
-                             RtsEconomyManager.Instance?.CurrentMode == HorusMode.Sandbox;
 
             if (isShip)
             {
-                float spacing = Mathf.Max(80f, factory.spawnRadius);
-                Vector3 spawnLocalPos = factoryLocalPos + forward * spacing + right * UnityEngine.Random.Range(-spacing * 0.35f, spacing * 0.35f);
                 float targetY = Datum.LocalSeaY + def.spawnOffset.y + HorusPlugin.ShipSpawnLift.Value;
-                Vector3 finalPos = new Vector3(spawnLocalPos.x, targetY, spawnLocalPos.z);
-                if (freeOrder && (!ExitClear(finalPos, def) ||
-                    (TrySampleFactoryTerrainHeight(finalPos, out float seaFloor) && seaFloor >= Datum.LocalSeaY)))
-                    return null;
+                var exit = GetFactoryNavalSpawnPosition(factory, def, factoryLocalPos, forward, right, targetY);
+                if (!exit.HasValue) return null;
+                Vector3 finalPos = exit.Value;
                 GlobalPosition globalPos = finalPos.ToGlobalPosition();
                 LogFactorySpawnPoint(factory, def, finalPos, "naval-sea", spawnYaw);
                 spawned = HorusManager.Instance.SpawnShipSafe(def, globalPos, spawnYaw, faction);
@@ -845,7 +878,7 @@ namespace HorusMod.Economy
                     factoryLocalPos.x + offset.x,
                     baseY + 1000f + def.spawnOffset.y,
                     factoryLocalPos.z + offset.y);
-                if (freeOrder && !ExitClear(airPos, def)) return null;
+                if (!ExitClear(airPos, def)) return null;
                 GlobalPosition globalPos = airPos.ToGlobalPosition();
                 string uniqueName = (def.jsonKey ?? "aircraft") + "_" + Guid.NewGuid().ToString("N").Substring(0, 8);
                 LogFactorySpawnPoint(factory, def, airPos, "airborne", spawnYaw);
@@ -873,12 +906,10 @@ namespace HorusMod.Economy
             }
             else
             {
-                var groundCandidate = GetFactoryGroundSpawnPosition(factory, def, factoryLocalPos, forward, right, freeOrder);
+                var groundCandidate = GetFactoryGroundSpawnPosition(factory, def, factoryLocalPos, forward, right,
+                    catalogEntry?.PlacementSurface == PlacementSurface.Sea);
                 if (!groundCandidate.HasValue) return null;
                 Vector3 finalPos = groundCandidate.Value;
-                if (catalogEntry?.PlacementSurface == PlacementSurface.Sea)
-                    finalPos.y = Datum.LocalSeaY + def.spawnOffset.y;
-                if (freeOrder && !ExitClear(finalPos, def, factory.anchorUnit)) return null;
                 GlobalPosition globalPos = finalPos.ToGlobalPosition();
                 string uniqueName = (def.jsonKey ?? "unit") + "_" + Guid.NewGuid().ToString("N").Substring(0, 8);
                 LogFactorySpawnPoint(factory, def, finalPos, "front-ground", spawnYaw);
@@ -928,52 +959,69 @@ namespace HorusMod.Economy
         }
 
         private Vector3? GetFactoryGroundSpawnPosition(RtsFactory factory, UnitDefinition def, Vector3 factoryLocalPos,
-            Vector3 forward, Vector3 right, bool requireClearExit)
+            Vector3 forward, Vector3 right, bool seaSurface)
         {
             int category = GetFactoryProductionCategory(def);
             bool staticDefense = factory.factoryType == RtsFactoryType.DefenseProduction || category == 3 || category == 4;
             float baseDistance = staticDefense ? 45f : 65f;
             float laneSpacing = staticDefense ? 14f : 18f;
-            float[] distanceSteps = { 0f, 18f, 36f, 60f, 90f };
-            float[] laneSteps = { 0f, -1f, 1f, -2f, 2f };
 
-            foreach (float distanceStep in distanceSteps)
+            // Occupancy is part of each candidate's validation. Otherwise a
+            // stationary first delivery permanently masks all other clear lanes.
+            bool TryExit(Vector3 candidate, out Vector3 spawn)
             {
-                foreach (float laneStep in laneSteps)
+                if (!TryBuildValidatedGroundSpawn(factory, def, category, factoryLocalPos, candidate, seaSurface, out spawn))
+                    return false;
+                return ExitClear(spawn, def, factory.anchorUnit);
+            }
+
+            foreach (float distanceStep in ExitDistances)
+            {
+                foreach (float laneStep in ExitLanes)
                 {
                     Vector3 candidate = factoryLocalPos + forward * (baseDistance + distanceStep) + right * (laneStep * laneSpacing);
-                    if (TryBuildValidatedGroundSpawn(factory, def, category, candidate, out Vector3 finalPos))
-                    {
-                        return finalPos;
-                    }
+                    if (TryExit(candidate, out Vector3 front)) return front;
                 }
             }
 
-            float sideSign = UnityEngine.Random.value < 0.5f ? -1f : 1f;
-            foreach (float distanceStep in distanceSteps)
+            foreach (float distanceStep in ExitDistances)
             {
-                Vector3 sideCandidate = factoryLocalPos + right * sideSign * (baseDistance + distanceStep) + forward * laneSpacing;
-                if (TryBuildValidatedGroundSpawn(factory, def, category, sideCandidate, out Vector3 finalPos))
+                for (int side = -1; side <= 1; side += 2)
                 {
-                    HorusLog.Warning("Factory", $"[HORUS RTS] Factory front spawn blocked; using side fallback for {def.unitName} from {factory.displayName}.");
-                    return finalPos;
+                    Vector3 candidate = factoryLocalPos + right * (side * (baseDistance + distanceStep)) + forward * laneSpacing;
+                    if (TryExit(candidate, out Vector3 alternate)) return alternate;
                 }
             }
 
-            // An automatic Sandbox order can wait instead of forcing a spawn at
-            // an unchecked coordinate or below the surface. Keep legacy RTS behavior.
-            if (requireClearExit) return null;
-            Vector3 emergency = factoryLocalPos + forward * (baseDistance + 120f);
-            if (TryBuildGroundSpawnWithoutAnchorClearance(def, category, emergency, out Vector3 emergencyPos))
-            {
-                HorusLog.Warning("Factory", $"[HORUS RTS] Factory ground spawn used emergency terrain-only fallback for {def.unitName} from {factory.displayName}.");
-                return emergencyPos;
-            }
+            // Keep the completed order. A guessed height can bury the unit.
+            factory.lastStatus = $"No safe exit for {def.unitName}. Check terrain and clearance.";
+            return null;
+        }
 
-            emergency.y = -100f + (def != null ? def.spawnOffset.y : 0f);
-            if (category == 1) emergency.y += 2f;
-            HorusLog.Warning("Factory", $"[HORUS RTS] Factory ground spawn could not find terrain; using low emergency fallback for {def.unitName} from {factory.displayName}.");
-            return emergency;
+        private static readonly float[] ExitDistances = { 0f, 18f, 36f, 60f, 90f };
+        private static readonly float[] ExitLanes = { 0f, -1f, 1f, -2f, 2f };
+
+        internal Vector3? GetFactoryNavalSpawnPosition(RtsFactory factory, UnitDefinition def,
+            Vector3 origin, Vector3 forward, Vector3 right, float targetY)
+        {
+            // Start beyond both hull and dock, keeping the dock in the occupancy check.
+            float radius = ExitRadius(def);
+            float dock = factory.anchorUnit != null ? ExitRadius(factory.anchorUnit.definition) : 0f;
+            float distance = Mathf.Max(Mathf.Max(80f, factory.spawnRadius), dock + radius + 4f);
+            float laneSpacing = Mathf.Max(28f, radius + 2f);
+            foreach (float step in ExitDistances)
+            {
+                foreach (float lane in ExitLanes)
+                {
+                    Vector3 candidate = origin + forward * (distance + step) + right * (lane * laneSpacing);
+                    candidate.y = targetY;
+                    if (TrySampleFactoryTerrainHeight(candidate, out float floor) && floor >= Datum.LocalSeaY)
+                        continue;
+                    if (ExitClear(candidate, def)) return candidate;
+                }
+            }
+            factory.lastStatus = $"No clear naval exit for {def.unitName}. Check the coast and nearby units.";
+            return null;
         }
 
         private float GetFactoryGroundHeight(Vector3 localPos, float fallbackY)
@@ -994,13 +1042,14 @@ namespace HorusMod.Economy
             return fallbackY;
         }
 
-        private bool TryBuildValidatedGroundSpawn(RtsFactory factory, UnitDefinition def, int category, Vector3 candidate, out Vector3 finalPos)
+        private bool TryBuildValidatedGroundSpawn(RtsFactory factory, UnitDefinition def, int category,
+            Vector3 factoryLocalPos, Vector3 candidate, bool seaSurface, out Vector3 finalPos)
         {
-            finalPos = Vector3.zero;
-            if (!TryBuildGroundSpawnWithoutAnchorClearance(def, category, candidate, out finalPos))
-            {
-                return false;
-            }
+            finalPos = candidate;
+            if (!TrySampleFactoryTerrainHeight(candidate, out float groundY)) return false;
+            if (seaSurface ? groundY >= Datum.LocalSeaY : groundY < Datum.LocalSeaY) return false;
+            finalPos.y = (seaSurface ? Datum.LocalSeaY : groundY) + def.spawnOffset.y;
+            if (category == 1 && !seaSurface) finalPos.y += 2f;
 
             float centerClearance = category == 1 ? 55f : 38f;
             float footprintMargin = category == 1 ? 10f : 7f;
@@ -1009,34 +1058,9 @@ namespace HorusMod.Economy
                 return false;
             }
 
-            Vector2 factoryXZ = new Vector2(new GlobalPosition(factory.globalX, factory.globalY, factory.globalZ).ToLocalPosition().x, new GlobalPosition(factory.globalX, factory.globalY, factory.globalZ).ToLocalPosition().z);
-            Vector2 spawnXZ = new Vector2(finalPos.x, finalPos.z);
-            if (Vector2.Distance(factoryXZ, spawnXZ) < centerClearance)
-            {
-                return false;
-            }
-
-            return true;
-        }
-
-        private bool TryBuildGroundSpawnWithoutAnchorClearance(UnitDefinition def, int category, Vector3 candidate, out Vector3 finalPos)
-        {
-            finalPos = candidate;
-            if (!TrySampleFactoryTerrainHeight(candidate, out float groundY))
-            {
-                return false;
-            }
-
-            finalPos.y = groundY;
-            if (def != null)
-            {
-                finalPos.y += def.spawnOffset.y;
-            }
-            if (category == 1)
-            {
-                finalPos.y += 2f;
-            }
-            return true;
+            float dx = finalPos.x - factoryLocalPos.x;
+            float dz = finalPos.z - factoryLocalPos.z;
+            return dx * dx + dz * dz >= centerClearance * centerClearance;
         }
 
         private bool TrySampleFactoryTerrainHeight(Vector3 localPos, out float groundY)
@@ -1513,6 +1537,12 @@ namespace HorusMod.Economy
             string removed = factory.productionUnitKeys[index];
             factory.Reinforcements.Cancel();
             factory.productionUnitKeys.RemoveAt(index);
+            if (index == factory.currentProductionIndex)
+            {
+                factory.productionTimer = 0f;
+                factory.productionRetryDelay = 0f;
+            }
+            else if (index < factory.currentProductionIndex) factory.currentProductionIndex--;
             if (factory.productionUnitKeys.Count == 0) factory.currentProductionIndex = 0;
             else if (factory.currentProductionIndex >= factory.productionUnitKeys.Count) factory.currentProductionIndex = 0;
             HorusLog.Info("Factory", $"[HORUS RTS] Factory queue remove: {factory.displayName} - {removed}");
@@ -1527,6 +1557,7 @@ namespace HorusMod.Economy
             factory.productionUnitKeys.Clear();
             factory.currentProductionIndex = 0;
             factory.productionTimer = 0f;
+            factory.productionRetryDelay = 0f;
             HorusLog.Info("Factory", $"[HORUS RTS] Factory queue cleared: {factory.displayName}");
             SaveInstancesInternal();
         }

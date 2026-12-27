@@ -36,7 +36,7 @@ namespace HorusMod.Core
         public bool IsHorusActive => horusActive;
 
         private bool horusActive = false;
-        private Rect windowRect = HorusPrefs.DefaultWindowRect;
+        private Rect windowRect; // Screen dimensions are available in Awake, not during deserialization.
         
         private int selectedFactionIndex = 0;
         private int pendingFactionIndex = -1;
@@ -234,7 +234,7 @@ namespace HorusMod.Core
             get
             {
                 Vector2 mouse = RawScreenToScaledGui(Input.mousePosition);
-                return (!hideGUI && windowRect.Contains(mouse)) || HorusContextMenu.ContainsPoint(mouse);
+                return !hideGUI && (ContainsEditorPoint(mouse) || HorusContextMenu.ContainsPoint(mouse));
             }
         }
         public FormationKind CurrentFormation => FormationSolver.FromName(formationNames[Mathf.Clamp(selectedFormationIndex, 0, formationNames.Length - 1)]);
@@ -379,6 +379,7 @@ namespace HorusMod.Core
 
         private void ResetRuntimeState()
         {
+            ReleaseVehicle(false, "Scene unloaded");
             textInput.RequestRelease();
             lastLifecycleEvent = "Runtime state reset";
             HorusLog.Info("Core", "[HORUS LIFECYCLE] Runtime state reset");
@@ -419,7 +420,9 @@ namespace HorusMod.Core
             selectedFactory = null;
             pendingFactorySelection = null;
             pendingFactoryDelete = null;
-
+            pendingFactorySelectionSet = false;
+            confirmBudgetReset = confirmRtsSwitch = false;
+            factoryPage = null;
         }
 
         private void InitializeMissionState()
@@ -455,6 +458,13 @@ namespace HorusMod.Core
         {
             HorusPerformanceTracker.BeginFrameTrace();
 
+            if (nativePilotHandoff && horusActive)
+            {
+                ToggleHorusMode();
+                HorusPerformanceTracker.EndFrameTrace();
+                return;
+            }
+            MonitorPausedFlight();
             ApplyPendingArmDefinition();
             ApplyPendingUiActions();
 
@@ -476,10 +486,17 @@ namespace HorusMod.Core
 
             if (!Application.isFocused)
             {
+                ReleaseVehicle(reason: "Application lost focus");
                 HorusPerformanceTracker.EndFrameTrace();
                 return;
             }
 
+            if (AtHelm && ToggleKeyPressed(HorusPlugin.HotkeyToggleMode.Value))
+            {
+                ReleaseVehicle(reason: "Director key");
+                HorusPerformanceTracker.EndFrameTrace();
+                return;
+            }
             if (ToggleKeyPressed(HorusPlugin.HotkeyToggleMode.Value))
             {
                 HorusLog.Verbose("Input", "Toggle Horus Mode key pressed.");
@@ -505,11 +522,19 @@ namespace HorusMod.Core
 
             if (ToggleKeyPressed(HorusPlugin.HotkeyToggleUI.Value))
             {
+                // Never return from the cockpit and hide the panel in the same frame.
+                if (AtHelm)
+                {
+                    ReleaseVehicle(reason: "Interface key");
+                    HorusPerformanceTracker.EndFrameTrace();
+                    return;
+                }
                 if (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))
                 {
                     textInput.RequestRelease();
                     horusActive = true;
                     hideGUI = false;
+                    StopFollowing();
                     windowRect = HorusPrefs.ResetWindow();
                     mainScroll = Vector2.zero;
                     if (HorusPlugin.UIScale != null) HorusPlugin.UIScale.Value = 1.0f;
@@ -532,6 +557,18 @@ namespace HorusMod.Core
             }
 
             bool mapOpen = DynamicMap.mapMaximized;
+
+            if (AtHelm)
+            {
+                try { UpdateVehicleControl(mapOpen); }
+                catch (Exception ex)
+                {
+                    HorusLog.Error("Control", "Ending vehicle control: " + ex);
+                    ReleaseVehicle(reason: "Control update failed");
+                }
+                HorusPerformanceTracker.EndFrameTrace();
+                return;
+            }
 
             // Read placement scroll shortcuts FIRST, before anything could consume the delta.
             HandleScrollShortcuts(mapOpen);
@@ -602,7 +639,7 @@ namespace HorusMod.Core
 
         internal Vector2 RawScreenToScaledGui(Vector2 rawScreen)
         {
-            float scale = HorusPlugin.UIScale != null ? Mathf.Max(0.1f, HorusPlugin.UIScale.Value) : 1f;
+            float scale = HorusTheme.UiScale;
             return new Vector2(rawScreen.x / scale, (Screen.height - rawScreen.y) / scale);
         }
 
@@ -619,9 +656,30 @@ namespace HorusMod.Core
             }
 
             if (!horusActive && CameraStateManager.i == null) return;
+            bool returningToPilot = horusActive && flightGuard != null;
+            if (horusActive)
+            {
+                StopFlightGuard();
+                ReleaseVehicle(reason: "Director closed");
+            }
+            else
+            {
+                try
+                {
+                    if (!PrepareFlightGuard()) return;
+                }
+                catch (Exception ex)
+                {
+                    StopFlightGuard();
+                    HorusLog.Error("Flight", ex.ToString());
+                    RejectFlight("Horus: could not engage autopilot. Keep flying.");
+                    return;
+                }
+            }
+            StopFollowing();
             horusActive = !horusActive;
             HorusLog.Info("Core", $"[HORUS DEBUG] Horus mode toggled: {horusActive}");
-            ExitMapSpawnMode();
+            ExitMapSpawnMode(returningToPilot);
             flight.Reset();
             if (horusActive)
             {
@@ -637,11 +695,22 @@ namespace HorusMod.Core
                 armedDefinitionOverride = null;
                 pendingArmDefinition = null;
                 pendingUiActions.Clear();
+                if (nativePilotHandoff)
+                {
+                    // Keep native controls, cursor and view exactly as assigned.
+                    cursorStateCaptured = cursorLockedByHorus = false;
+                    inputRouter.Reset();
+                    savedCameraState = null;
+                    savedFollowingUnit = null;
+                    nativePilotHandoff = false;
+                    return;
+                }
                 inputRouter.Reset();
                 SetHorusCursorLock(false);
                 
                 // Restore flight controls
-                GameManager.flightControlsEnabled = savedFlightControlsEnabled;
+                if (!NativePauseActive())
+                    GameManager.flightControlsEnabled = savedFlightControlsEnabled;
 
                 // Camera / control restore when exiting Horus Mode
                 if (CameraStateManager.i != null)
@@ -727,9 +796,9 @@ namespace HorusMod.Core
         }
 
         /// <summary>
-        /// Disables map spawn mode and closes the map again if Horus opened it.
+        /// Close the map if Horus opened it or if it obscures handback to the pilot.
         /// </summary>
-        private void ExitMapSpawnMode()
+        private void ExitMapSpawnMode(bool returningToPilot = false)
         {
             if (mapSpawnMode)
             {
@@ -738,7 +807,7 @@ namespace HorusMod.Core
 
             try
             {
-                if (mapOpenedByHorus && DynamicMap.mapMaximized)
+                if ((returningToPilot || mapOpenedByHorus) && DynamicMap.mapMaximized)
                 {
                     var map = SceneSingleton<DynamicMap>.i;
                     if (map != null)
@@ -758,21 +827,33 @@ namespace HorusMod.Core
                 inputRouter.SetTool(armedDefinitionOverride != null ? HorusTool.Place : HorusTool.Select);
         }
 
+        private bool movingDirectorWindow;
+
         private void OnGUI()
         {
             if (!horusActive || hideGUI) return;
             HorusTheme.EnsureBuilt();
 
+            if (movingDirectorWindow && !Input.GetMouseButton(0) && Event.current.rawType == EventType.Layout)
+            {
+                HorusPrefs.SaveWindow(windowRect);
+                movingDirectorWindow = false;
+            }
+            if (HorusPrefs.Docked && !movingDirectorWindow && !HorusWindowRoot.IsAdjusting && GUIUtility.hotControl == 0)
+                windowRect = HorusPrefs.DefaultWindowRect;
             ClampWindowRect();
 
-            float scale = HorusPlugin.UIScale != null ? HorusPlugin.UIScale.Value : 1.0f;
+            float scale = HorusTheme.UiScale;
             if (scale <= 0f) scale = 1.0f;
             
             Matrix4x4 originalMatrix = GUI.matrix;
             GUI.matrix = Matrix4x4.identity;
-            worldOverlay?.Draw(inputRouter != null && inputRouter.MarqueeActive, inputRouter != null ? inputRouter.MarqueeRawScreen : default);
-            ghost.DrawPlacementHint();
-            if (mapSpawnMode && DynamicMap.mapMaximized) DrawMapSpawnOverlay();
+            if (!AtHelm)
+            {
+                worldOverlay?.Draw(inputRouter != null && inputRouter.MarqueeActive, inputRouter != null ? inputRouter.MarqueeRawScreen : default);
+                ghost.DrawPlacementHint();
+                if (mapSpawnMode && DynamicMap.mapMaximized) DrawMapSpawnOverlay();
+            }
             Vector2 mouseScreenPos = new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y);
 
             if (Mathf.Abs(scale - 1.0f) > 0.01f)
@@ -781,14 +862,44 @@ namespace HorusMod.Core
                 mouseScreenPos /= scale;
             }
 
-            isMouseOverGUI = windowRect.Contains(mouseScreenPos) || HorusContextMenu.ContainsPoint(mouseScreenPos);
+            isMouseOverGUI = ContainsEditorPoint(mouseScreenPos) || HorusContextMenu.ContainsPoint(mouseScreenPos);
 
             try
             {
-                Rect nextWindowRect = GUI.Window(999, windowRect, DrawHorusWindow, $"Horus Editor v{HorusPlugin.PluginVersion}", HorusTheme.Window);
-                HorusWindowRoot.ApplyRequestedSize(ref nextWindowRect);
-                windowRect = nextWindowRect;
-                HorusContextMenu.Draw();
+                if (AtHelm)
+                {
+                    if (control.Seat == null) DrawControlStrip();
+                    else if (Time.unscaledTime < control.HintUntil && !DynamicMap.mapMaximized &&
+                             !GameplayUI.UIHidden && !NativePauseActive())
+                    {
+                        // Leave the native weapon strip clear, including on small displays.
+                        GUI.Label(new Rect(16, Screen.height / scale - 50, 230, 30),
+                            $"Cockpit    /    {HorusPlugin.HotkeyToggleMode.Value} return to AI", HorusTheme.Pill);
+                    }
+                }
+                else
+                {
+                    if (HorusWindowRoot.Collapsed)
+                    {
+                        if (GUI.Button(ReopenRect, "HORUS  >", HorusTheme.ButtonPrimary)) RequestPanelToggle();
+                    }
+                    else
+                    {
+                        Rect nextWindowRect = GUI.Window(999, windowRect, DrawHorusWindow, GUIContent.none, HorusTheme.Window);
+                        HorusWindowRoot.ApplyRequestedSize(ref nextWindowRect);
+                        if (nextWindowRect.position != windowRect.position && Event.current.rawType == EventType.MouseDrag)
+                            movingDirectorWindow = true;
+                        windowRect = nextWindowRect;
+                        if (movingDirectorWindow && Event.current.rawType == EventType.MouseUp)
+                        {
+                            HorusPrefs.SaveWindow(windowRect);
+                            movingDirectorWindow = false;
+                        }
+                    }
+                    DrawDirectorInstruments();
+                    DrawContextStrip();
+                    HorusContextMenu.Draw();
+                }
             }
             catch (Exception ex)
             {
@@ -803,7 +914,7 @@ namespace HorusMod.Core
 
         private void ClampWindowRect()
         {
-            float scale = HorusPlugin.UIScale != null ? HorusPlugin.UIScale.Value : 1.0f;
+            float scale = HorusTheme.UiScale;
             if (scale <= 0f) scale = 1.0f;
             
             float screenW = Screen.width / scale;
@@ -816,8 +927,8 @@ namespace HorusMod.Core
 
             windowRect.width = Mathf.Clamp(windowRect.width, 360f, Mathf.Max(360f, screenW));
             windowRect.height = Mathf.Clamp(windowRect.height, 320f, Mathf.Max(320f, screenH));
-            windowRect.x = Mathf.Clamp(windowRect.x, 0, Mathf.Max(0, screenW - 50));
-            windowRect.y = Mathf.Clamp(windowRect.y, 0, Mathf.Max(0, screenH - 50));
+            windowRect.x = Mathf.Clamp(windowRect.x, 0, Mathf.Max(0, screenW - windowRect.width));
+            windowRect.y = Mathf.Clamp(windowRect.y, 0, Mathf.Max(0, screenH - windowRect.height));
         }
 
         /// <summary>
@@ -847,36 +958,73 @@ namespace HorusMod.Core
 
 
 
+        private static string FactoryState(RtsFactoryManager manager, RtsFactory f, bool sandbox, string blocked)
+        {
+            if (blocked != null) return blocked;
+            if (f.isVirtual && !string.IsNullOrEmpty(f.visualBuilding) && !RtsFactoryManager.HasLiveAnchor(f))
+                return "Waiting for the site building. Check its anchor.";
+            if (f.factoryType == RtsFactoryType.Economy)
+                return sandbox ? "Income only in RTS. Choose Build and a production preset for units."
+                    : !manager.Config.settings.factoryIncomeEnabled || !f.generateIncome ? "Income disabled."
+                    : $"Income only  ·  +{f.incomePerMinute:F0}/min";
+            var order = f.Reinforcements;
+            if (sandbox && !order.Running)
+                return order.Paused ? "Paused. Resume the order to continue."
+                    : order.Complete ? "Batch complete. Start a new order to produce again."
+                    : "Idle. Start an order to produce units.";
+            int limit = sandbox ? order.ActiveLimit(f.maxActiveProducedUnits) : f.maxActiveProducedUnits;
+            if (limit > 0 && f.activeProducedUnits?.Count >= limit)
+                return $"At capacity ({limit}). Production resumes when a slot opens.";
+            if (Spawner.i == null || Encyclopedia.i == null) return "Waiting for mission services.";
+            string status = string.IsNullOrEmpty(f.lastStatus) ? "Ready" : f.lastStatus;
+            if (sandbox ? order.Elapsed >= order.Interval : f.productionRetryDelay > 0f)
+                return $"{status}  ·  Delivery pending, automatic retry.";
+            return status;
+        }
+
         private void DrawSelectedFactoryPanel(RtsFactoryManager manager, bool isHost)
         {
-            if (selectedFactory == null) return;
-            if (!manager.activeFactories.Contains(selectedFactory))
-            {
-                return;
-            }
-
             var f = selectedFactory;
-            int selectedIndex = manager.activeFactories.IndexOf(f);
-            int activeProduced = f.activeProducedUnits != null ? f.activeProducedUnits.Count : 0;
+            if (f == null || !manager.activeFactories.Contains(f)) return;
+            int activeProduced = f.activeProducedUnits?.Count ?? 0;
             bool sandbox = economyManager?.CurrentMode == HorusMode.Sandbox;
             var order = f.Reinforcements;
             int queueIndex = sandbox ? order.QueueIndex : f.currentProductionIndex;
             string rallyText = f.useRallyPoint ? $"Set ({f.rallyX:F0}, {f.rallyZ:F0})" : "Not Set";
+            string blocked = ProductionBlock(manager, f);
 
-            GUILayout.Box($"Factory {selectedIndex + 1}: {f.displayName}");
-            GUILayout.Label($"{f.factionName} · {f.factoryType}");
-            if (sandbox && f.factoryType != RtsFactoryType.Economy)
-                DrawReinforcementControls(manager, f, isHost);
-            if (!sandbox)
+            GUILayout.Label($"{f.displayName}  ·  {f.factionName}", HorusTheme.Hint);
+            GUILayout.Label(FactoryState(manager, f, sandbox, blocked), blocked != null ? HorusTheme.Notice : HorusTheme.Hint);
+            if (f.factoryType != RtsFactoryType.Economy)
             {
-                GUILayout.Label($"Income per minute: +{f.incomePerMinute:F0}");
-                GUILayout.Label($"Consumes budget: {(f.consumeBudgetForProduction ? "Yes" : "No")}");
-                GUILayout.Label($"Next production: {Mathf.Max(0f, f.productionIntervalSeconds - f.productionTimer):F1}s / {f.productionIntervalSeconds:F0}s");
+                int limit = sandbox ? order.ActiveLimit(f.maxActiveProducedUnits) : f.maxActiveProducedUnits;
+                string next = f.productionUnitKeys != null && queueIndex >= 0 && queueIndex < f.productionUnitKeys.Count
+                    ? f.productionUnitKeys[queueIndex] : "None";
+                GUILayout.Label($"Active {activeProduced}/{(limit > 0 ? limit.ToString() : "unlimited")}  ·  Next: {next}", HorusTheme.Hint);
+                DrawFactoryOutputRoster(f);
+                if (sandbox && isHost) DrawReinforcementControls(manager, f, blocked);
+                if (!sandbox)
+                {
+                    bool paid = f.consumeBudgetForProduction && manager.Config.settings.productionConsumesBudget;
+                    GUILayout.Label($"{(paid ? "Paid" : "Free")}  ·  {Mathf.Max(0f, f.productionIntervalSeconds - f.productionTimer):F1}s remaining  ·  {f.productionIntervalSeconds:F0}s cycle", HorusTheme.Hint);
+                    if (manager.Config.settings.factoryIncomeEnabled && f.generateIncome)
+                        GUILayout.Label($"Income per minute: +{f.incomePerMinute:F0}", HorusTheme.Hint);
+                }
             }
-            int limit = sandbox ? order.ActiveLimit(f.maxActiveProducedUnits) : f.maxActiveProducedUnits;
-            GUILayout.Label($"Active units: {activeProduced} / {(limit > 0 ? limit.ToString() : "unlimited")}");
-            GUILayout.Label($"Rally point status: {rallyText}");
-            GUILayout.Label($"Anchor status: {manager.GetAnchorStatus(f)}", HorusTheme.Hint);
+
+            if (isHost)
+            {
+                GUILayout.BeginHorizontal();
+                if (HorusWidgets.Secondary(f.enabled ? "Disable site" : "Enable site"))
+                    QueueUiAction(() => manager.SetFactoryEnabled(f, !f.enabled));
+                if (f.factoryType != RtsFactoryType.Economy && HorusWidgets.Secondary(f.produceUnits ? "Stop production" : "Enable production"))
+                    QueueUiAction(() => manager.SetFactoryProductionEnabled(f, !f.produceUnits));
+                GUILayout.EndHorizontal();
+            }
+
+            if (!Section("Queue & site controls", ref showFactoryTools)) return;
+            GUILayout.Label($"Rally point: {rallyText}", HorusTheme.Hint);
+            GUILayout.Label($"Anchor: {manager.GetAnchorStatus(f)}", HorusTheme.Hint);
             if (f.isVirtual)
             {
                 GUILayout.Label($"Saved site (X, Z)   {f.globalX:F1}, {f.globalZ:F1}", HorusTheme.Hint);
@@ -890,14 +1038,6 @@ namespace HorusMod.Core
                 }
                 GUI.enabled = wasEnabled;
             }
-            string runtimeStatus = !f.enabled ? "Factory disabled" : !f.produceUnits ? "Production disabled"
-                : sandbox && !order.Running ? order.Paused ? "Paused" : order.Complete ? "Complete" : "Off"
-                : !sandbox && economyManager?.MatchReady != true
-                ? economyManager?.MatchUnavailableReason ?? "Economy unavailable"
-                : !manager.TryGetFactoryHQ(f, out _, out string unavailable) ? unavailable
-                : string.IsNullOrEmpty(f.lastStatus) ? "Ready" : f.lastStatus;
-            GUILayout.Label($"Runtime status: {runtimeStatus}", HorusTheme.LabelWrap);
-
             GUILayout.Label("Production queue");
             if (f.productionUnitKeys == null || f.productionUnitKeys.Count == 0)
             {
@@ -910,7 +1050,8 @@ namespace HorusMod.Core
                 {
                     string current = qi == queueIndex ? "> " : "  ";
                     string selected = qi == selectedFactoryQueueIndex ? "* " : "  ";
-                    if (GUILayout.Button($"{selected}{current}{qi + 1}. {f.productionUnitKeys[qi]}"))
+                    string queueLabel = $"{selected}{current}{qi + 1}. {f.productionUnitKeys[qi]}";
+                    if (HorusWidgets.Secondary(HorusWidgets.Ellipsize(queueLabel, HorusTheme.ButtonSecondary, windowRect.width - 80f)))
                     {
                         selectedFactoryQueueIndex = qi;
                     }
@@ -926,27 +1067,10 @@ namespace HorusMod.Core
                 return;
             }
 
-            GUILayout.BeginHorizontal();
-            if (GUILayout.Button(f.enabled ? "Disable Factory" : "Enable Factory"))
-            {
-                manager.SetFactoryEnabled(f, !f.enabled);
-            }
-            if (GUILayout.Button(f.produceUnits ? "Production OFF" : "Production ON"))
-            {
-                manager.SetFactoryProductionEnabled(f, !f.produceUnits);
-            }
-            GUILayout.EndHorizontal();
-
-            GUILayout.BeginHorizontal();
-            if (!sandbox && GUILayout.Button(f.consumeBudgetForProduction ? "Free Production" : "Paid Production"))
-            {
-                manager.SetFactoryConsumesBudget(f, !f.consumeBudgetForProduction);
-            }
-            if (GUILayout.Button("Delete Selected Factory"))
-            {
-                pendingFactoryDelete = f;
-            }
-            GUILayout.EndHorizontal();
+            if (!sandbox && f.factoryType != RtsFactoryType.Economy &&
+                HorusWidgets.Secondary(f.consumeBudgetForProduction ? "Use free production" : "Use paid production"))
+                QueueUiAction(() => manager.SetFactoryConsumesBudget(f, !f.consumeBudgetForProduction));
+            if (HorusWidgets.Danger("Delete selected factory")) pendingFactoryDelete = f;
 
             if (GUILayout.Button("Pick rally point"))
             {
@@ -978,137 +1102,129 @@ namespace HorusMod.Core
                 return;
             }
             UnitDefinition currentSelected = GetSelectedDefinition();
-            if (currentSelected != null && GUILayout.Button($"Add Selected Unit To Production Queue ({currentSelected.unitName})"))
+            if (currentSelected != null)
             {
-                manager.AddUnitToProductionQueue(f, currentSelected);
+                string unitName = HorusWidgets.Ellipsize(currentSelected.unitName, HorusTheme.ButtonSecondary, windowRect.width - 180f);
+                if (HorusWidgets.Secondary($"Add {unitName} to queue"))
+                    QueueUiAction(() => manager.AddUnitToProductionQueue(f, currentSelected));
             }
 
-            if (f.productionUnitKeys != null && f.productionUnitKeys.Count > 0 && GUILayout.Button("Remove Selected Queue Item"))
+            if (f.productionUnitKeys != null && f.productionUnitKeys.Count > 0)
             {
-                manager.RemoveProductionQueueItem(f, selectedFactoryQueueIndex);
-            }
-
-            if (f.productionUnitKeys != null && f.productionUnitKeys.Count > 0 && GUILayout.Button("Clear Queue"))
-            {
-                manager.ClearProductionQueue(f);
+                if (HorusWidgets.Secondary("Remove selected item"))
+                {
+                    int index = selectedFactoryQueueIndex;
+                    QueueUiAction(() => manager.RemoveProductionQueueItem(f, index));
+                }
+                if (HorusWidgets.Danger("Clear queue")) QueueUiAction(() => manager.ClearProductionQueue(f));
             }
         }
 
         private void DrawFactoryCreationPanel(RtsFactoryManager manager, List<FactoryPreset> presets, bool isHost)
         {
-            GUILayout.Box("Create Factory");
             if (presets == null || presets.Count == 0)
             {
-                GUILayout.Label("No factory presets configured.");
+                GUILayout.Label("No presets. Review factory settings under Files.", HorusTheme.Notice);
                 return;
             }
 
-            GUILayout.Label("Select Preset:");
-            string[] presetNames = GetFactoryPresetNames(presets);
-            if (selectedPresetIndex >= presetNames.Length) selectedPresetIndex = 0;
-            selectedPresetIndex = GUILayout.SelectionGrid(selectedPresetIndex, presetNames, 2);
-            string currentPresetName = presetNames[selectedPresetIndex];
-            bool selectedFactionUsable = manager.CanUseFactoryFaction(selectedFactionIndex, out string selectedFactionReason);
-            if (!selectedFactionUsable)
-            {
-                Color previousColor = GUI.color;
-                GUI.color = new Color(1f, 0.65f, 0.25f);
-                GUILayout.Label("Placement blocked: " + selectedFactionReason);
-                GUI.color = previousColor;
-            }
-
-            if (!isHost)
-            {
-                DrawHostOnlyButton("Create Factory Here");
-                DrawHostOnlyButton("Create Factory From Aimed Unit");
-                return;
-            }
-
-            GUILayout.BeginHorizontal();
-            bool previousEnabled = GUI.enabled;
-            GUI.enabled = previousEnabled && selectedFactionUsable;
-            if (GUILayout.Button("Create Factory Here", GUILayout.Height(30)))
-            {
-                if (CanRunFactoryCreateAction())
-                {
-                    WorldPick factoryPick = inputRouter != null && inputRouter.Pick.Valid
-                        ? inputRouter.Pick
-                        : WorldPick.FromScreen(Input.mousePosition);
-                    if (factoryPick.Valid)
-                    {
-                        Vector3 localFactory = GetFactoryPlacementPosition(factoryPick.Point, currentPresetName);
-                        float yaw = spawnYaw;
-                        var created = manager.CreateFactoryAtPlacement(localFactory, NormalizeAngle(yaw), currentPresetName, selectedFactionIndex);
-                        if (created != null)
-                        {
-                            pendingFactorySelection = created;
-                            pendingFactorySelectionSet = true;
-                            if (SceneSingleton<GameplayUI>.i != null) SceneSingleton<GameplayUI>.i.GameMessage($"Horus: Created {created.displayName}");
-                        }
-                    }
-                    else if (SceneSingleton<GameplayUI>.i != null)
-                    {
-                        SceneSingleton<GameplayUI>.i.GameMessage("Horus: No valid placement point.");
-                    }
-                }
-            }
-            GUI.enabled = previousEnabled;
-            if (GUILayout.Button("Create Factory From Aimed Unit", GUILayout.Height(30)))
-            {
-                if (CanRunFactoryCreateAction())
-                {
-                    Unit aimed = GetAimedUnit();
-                    if (aimed == null)
-                    {
-                        HorusLog.Warning("Core", "[HORUS RTS] Create Factory From Aimed Unit failed: invalid target.");
-                        if (SceneSingleton<GameplayUI>.i != null) SceneSingleton<GameplayUI>.i.GameMessage("Horus: Aim at a valid unit first.");
-                    }
-                    else
-                    {
-                        var created = manager.CreateFactoryFromUnit(aimed, currentPresetName);
-                        if (created != null)
-                        {
-                            pendingFactorySelection = created;
-                            pendingFactorySelectionSet = true;
-                            if (SceneSingleton<GameplayUI>.i != null) SceneSingleton<GameplayUI>.i.GameMessage($"Horus: Attached {created.displayName} to {aimed.unitName}");
-                        }
-                    }
-                }
-            }
-            GUILayout.EndHorizontal();
-
-            if (!string.IsNullOrEmpty(armedFactoryPresetName) && string.Equals(armedFactoryPresetName, currentPresetName, StringComparison.OrdinalIgnoreCase))
-            {
-                if (GUILayout.Button("Cancel Factory Placement", GUILayout.Height(30)))
-                {
-                    CancelPlacement();
-                }
-            }
+            var presetNames = GetFactoryPresetNames(presets);
+            string name = presetNames[selectedPresetIndex];
+            var preset = presets[selectedPresetIndex];
+            bool economyOnly = preset?.type == nameof(RtsFactoryType.Economy);
+            bool sandbox = economyManager?.CurrentMode == HorusMode.Sandbox;
+            GUILayout.Label(HorusWidgets.Ellipsize(name, HorusTheme.TitleText, windowRect.width - 60f), HorusTheme.TitleText);
+            if (economyOnly)
+                GUILayout.Label("Income only in RTS. This preset cannot make units.", HorusTheme.Notice);
+            else if (preset?.produceUnits != true || !(preset.productionUnitKeys?.Count > 0))
+                GUILayout.Label("Check the production switch and queue after placement.", HorusTheme.Notice);
             else
+                GUILayout.Label(sandbox ? "After placement, choose Start free reinforcements at the new site."
+                    : $"RTS cycle {preset.productionIntervalSeconds:F0}s  ·  Check budget and site limits.", HorusTheme.Hint);
+
+            bool usable = manager.CanUseFactoryFaction(selectedFactionIndex, out string reason);
+            if (!manager.Config.settings.enableFactories)
             {
-                previousEnabled = GUI.enabled;
-                GUI.enabled = previousEnabled && selectedFactionUsable;
-                if (GUILayout.Button("Arm Factory Placement", GUILayout.Height(30)))
+                usable = false;
+                reason = "Enable factories in rts_factories.json and reload under Files.";
+            }
+            else if (usable && manager.activeFactories.Count(f => f != null && f.factionId == selectedFactionIndex)
+                >= manager.Config.settings.maxFactoriesPerFaction)
+            {
+                usable = false;
+                reason = "This faction has reached its site limit.";
+            }
+            if (!usable) GUILayout.Label(reason, HorusTheme.Notice);
+
+            bool previous = GUI.enabled;
+            bool armed = !string.IsNullOrEmpty(armedFactoryPresetName);
+            GUI.enabled = previous && isHost && (usable || armed);
+            if (armed)
+            {
+                GUILayout.Label("Click in the world or on the map to place. Hold Shift to repeat.", HorusTheme.Hint);
+                if (HorusWidgets.Secondary("Cancel placement")) QueueUiAction(CancelPlacement);
+            }
+            else if (HorusWidgets.Primary("Place factory on world or map", GUILayout.Height(34f)))
+                QueueUiAction(() =>
                 {
-                    ArmFactoryPlacement(currentPresetName);
-                    if (SceneSingleton<GameplayUI>.i != null)
+                    if (HorusPermissions.CanSpawn() && MissionManager.IsRunning) ArmFactoryPlacement(name);
+                });
+            GUI.enabled = previous;
+
+            int requested = GUILayout.SelectionGrid(selectedPresetIndex, presetNames, windowRect.width < 480f ? 1 : 2);
+            if (requested != selectedPresetIndex)
+                QueueUiAction(() =>
+                {
+                    if (!string.IsNullOrEmpty(armedFactoryPresetName)) CancelPlacement();
+                    if (cachedFactoryPresetSource == presets && requested < presets.Count) selectedPresetIndex = requested;
+                });
+
+            if (!isHost) return;
+            GUI.enabled = previous && usable;
+            if (HorusWidgets.Secondary("Build at last aimed position") && CanRunFactoryCreateAction())
+            {
+                var pick = inputRouter != null ? inputRouter.Pick : default;
+                if (!pick.Valid) HorusToasts.Show("Aim at a valid location in the world first.");
+                else
+                {
+                    int faction = selectedFactionIndex;
+                    float yaw = NormalizeAngle(spawnYaw);
+                    QueueUiAction(() =>
                     {
-                        SceneSingleton<GameplayUI>.i.GameMessage($"Horus: Armed placement for {currentPresetName}. Click in world/map to place.");
-                    }
+                        if (!HorusPermissions.CanSpawn() || !MissionManager.IsRunning) return;
+                        var position = GetFactoryPlacementPosition(pick.Point, name);
+                        var created = manager.CreateFactoryAtPlacement(position, yaw, name, faction);
+                        if (created == null) return;
+                        if (!string.IsNullOrEmpty(armedFactoryPresetName)) CancelPlacement();
+                        FactoryPlaced(created);
+                    });
                 }
-                GUI.enabled = previousEnabled;
+            }
+            GUI.enabled = previous;
+            if (HorusWidgets.Secondary("Attach to aimed unit") && CanRunFactoryCreateAction())
+            {
+                Unit aimed = GetAimedUnit();
+                if (aimed == null) HorusToasts.Show("Aim at a valid unit first.");
+                else QueueUiAction(() =>
+                {
+                    if (!HorusPermissions.CanSpawn() || !MissionManager.IsRunning || aimed == null) return;
+                    var created = manager.CreateFactoryFromUnit(aimed, name);
+                    if (created == null) return;
+                    if (!string.IsNullOrEmpty(armedFactoryPresetName)) CancelPlacement();
+                    FactoryPlaced(created);
+                });
             }
         }
 
         private void DrawFactoryBulkPanel(RtsFactoryManager manager, bool isHost)
         {
-            GUILayout.Box("Bulk / Config Operations");
+            GUILayout.Label("Enable all sites restores availability. Start each Sandbox order separately.", HorusTheme.Hint);
             if (!isHost)
             {
                 DrawHostOnlyButton("Save Factories");
                 DrawHostOnlyButton("Load Factories");
-                DrawHostOnlyButton("Start All Factories");
-                DrawHostOnlyButton("Stop All Factories");
+                DrawHostOnlyButton("Enable all sites");
+                DrawHostOnlyButton("Disable all sites");
                 DrawHostOnlyButton("Reload Factory Config");
                 DrawHostOnlyButton("Reset Factory Presets To Defaults");
                 return;
@@ -1126,36 +1242,39 @@ namespace HorusMod.Core
             GUI.enabled = previousEnabled && !manager.PresetsReadFailed;
             if (GUILayout.Button("Load Factories"))
             {
-                bool loaded = manager.LoadInstances();
-                HorusToasts.Show(loaded ? $"Factory list ready ({manager.activeFactories.Count})." : "Load failed. Check rts_factory_instances.json and retry.");
+                QueueUiAction(() =>
+                {
+                    if (!HorusPermissions.CanSpawn()) return;
+                    bool loaded = manager.LoadInstances();
+                    if (loaded) SelectFactory(null);
+                    HorusToasts.Show(loaded ? $"Factory list ready ({manager.activeFactories.Count})." : "Load failed. Check rts_factory_instances.json and retry.");
+                });
             }
             GUILayout.EndHorizontal();
 
             GUI.enabled = editsEnabled;
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("Start All Factories"))
+            if (GUILayout.Button("Enable all sites"))
             {
                 manager.StartAllFactories();
             }
-            if (GUILayout.Button("Stop All Factories"))
+            if (GUILayout.Button("Disable all sites"))
             {
                 manager.StopAllFactories();
             }
             GUILayout.EndHorizontal();
 
             GUI.enabled = previousEnabled;
-            GUILayout.BeginHorizontal();
             if (GUILayout.Button("Reload Factory Config"))
                 ReloadFactoryConfig(manager);
             GUI.enabled = editsEnabled;
-            if (GUILayout.Button("Reset Factory Presets To Defaults"))
+            if (HorusWidgets.Danger("Reset presets to defaults"))
             {
                 HorusToasts.Show(manager.ResetPresetsToDefaults()
                     ? "Factory presets reset to defaults."
                     : "Preset reset failed. Check rts_factories.json and reload.");
             }
             GUI.enabled = previousEnabled;
-            GUILayout.EndHorizontal();
         }
 
         private void DrawHostOnlyButton(string label)
@@ -1226,12 +1345,9 @@ namespace HorusMod.Core
             inputRouter.SetTool(HorusTool.Place);
         }
 
+        private bool factionPicker, switchPicker;
         internal void DrawFactionSelector()
         {
-            if (GroupsBlocked)
-                GUILayout.Label(enableGroupSpawn
-                    ? "RTS blocks groups. Turn off Group Spawning below to place single units."
-                    : "Group purchases are disabled in RTS. Use Sandbox for groups.", HorusTheme.Notice);
             var factions = FactionRegistry.factions;
             if (factions == null || factions.Count == 0)
             {
@@ -1260,9 +1376,24 @@ namespace HorusMod.Core
                     cachedFactionLabels[i] = factions[i] != null ? factions[i].factionName : "Unknown";
                 cachedFactionLabels[factions.Count] = "Neutral";
             }
-            GUILayout.Label("Faction", HorusTheme.LabelMuted);
-            int nextFaction = GUILayout.SelectionGrid(selectedFactionIndex, cachedFactionLabels, 2);
-            if (nextFaction != selectedFactionIndex) pendingFactionIndex = nextFaction;
+            if (Event.current.type == EventType.Layout && switchPicker)
+            {
+                factionPicker = !factionPicker;
+                switchPicker = false;
+            }
+            var metric = HorusWindowRoot.Layout;
+            Rect row = GUILayoutUtility.GetRect(1f, metric.Faction, GUILayout.ExpandWidth(true));
+            if (GUI.Button(row, GUIContent.none, HorusTheme.Frame)) switchPicker = true;
+            DirectorArt.Draw(Mark.Flag,new Rect(row.x+13,row.center.y-10,20,20),HorusTheme.Accent);
+            GUI.Label(new Rect(row.x+49,row.y,Mathf.Max(1,row.width-81),row.height),
+                HorusWidgets.Ellipsize(cachedFactionLabels[selectedFactionIndex], HorusTheme.Name,row.width-81),HorusTheme.Name);
+            DirectorArt.Draw(Mark.Down,new Rect(row.xMax-22,row.center.y-7,14,14),HorusTheme.TextHi);
+            if (factionPicker)
+            {
+                int choice = GUILayout.SelectionGrid(-1,cachedFactionLabels, Math.Min(3,cachedFactionLabels.Length),HorusTheme.ButtonSecondary);
+                if (choice >= 0) { pendingFactionIndex = choice; switchPicker = true; }
+            }
+            GUILayout.Space(metric.Gap);
         }
 
         private void ArmFactoryPlacement(string presetName)
@@ -1344,8 +1475,9 @@ namespace HorusMod.Core
                 if (created != null)
                 {
                     lastPlacementConsumed = true;
-                    selectedFactory = created;
-                    armedFactoryPresetName = null;
+                    // The input router cancels placement on a normal click. Shift
+                    // keeps this preset armed in both world and map views.
+                    FactoryPlaced(created);
                     ghost.Clear();
                 }
                 return null;
@@ -1393,19 +1525,9 @@ namespace HorusMod.Core
             return PlaceAtWorld(local);
         }
 
-        public void FocusSelection()
-        {
-            if (worldSelection == null || !worldSelection.HasSelection || CameraStateManager.i == null) return;
-            Vector3 centroid = worldSelection.Centroid();
-            float maxRadius = 50f;
-            foreach (Unit unit in worldSelection.Units)
-                if (unit != null && unit.definition != null)
-                    maxRadius = Mathf.Max(maxRadius, Mathf.Max(unit.definition.length, unit.definition.width) * 2.5f);
-            FocusAt(centroid, maxRadius);
-        }
-
         private void FocusAt(Vector3 target, float distance)
         {
+            StopFollowing();
             var camera = CameraStateManager.i;
             if (camera == null) return;
 
@@ -2657,6 +2779,8 @@ namespace HorusMod.Core
 
         private void OnDestroy()
         {
+            StopFlightGuard();
+            ReleaseVehicle(false, "Manager destroyed");
             inputRouter?.Deactivate();
             worldOrders?.Reset();
             RestoreGameCursorState();

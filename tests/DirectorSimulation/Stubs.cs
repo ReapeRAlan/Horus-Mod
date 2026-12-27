@@ -12,14 +12,19 @@ public readonly record struct GlobalPosition(float x, float y, float z)
     public Vector3 ToLocalPosition() => AsVector3();
 }
 
-public class UnitDefinition { }
+public class UnitDefinition { public float length, width; }
 public class Unit
 {
+    public enum UnitState { Active, Destroyed }
+    public UnitState unitState;
+    public readonly Transform transform = new();
     public bool disabled;
     public UnitDefinition definition = new();
     public string unitName = "Unit";
-    public GlobalPosition GlobalPosition() => default;
+    public GlobalPosition MapPoint;
+    public GlobalPosition GlobalPosition() => MapPoint;
 }
+public class Aircraft : Unit { }
 
 public static class UnitRegistry { public static Unit[] allUnits = []; }
 public static class SceneSingleton<T> where T : new() { public static T i = new(); }
@@ -31,9 +36,32 @@ public class CameraStateManager
 
 public class DynamicMap
 {
+    public readonly GameObject mapImage = new();
+    public readonly GameObject mapBackground = new();
+    public float mapDisplayFactor = 0.1f;
     public static bool mapMaximized;
     public static readonly GlobalPosition Point = new(900, 50, 700);
     public bool TryGetCursorCoordinates(out GlobalPosition p) { p = Point; return true; }
+}
+
+namespace HorusMod.Networking
+{
+    public static class HorusPermissions
+    {
+        public static bool Solo;
+        public static bool IsLocalSinglePlayer() => Solo;
+    }
+}
+
+namespace HorusMod.Economy
+{
+    public class RtsFactory { public List<Unit> activeProducedUnits = []; }
+    public class RtsFactoryManager
+    {
+        public static RtsFactoryManager Instance = new();
+        public List<RtsFactory> activeFactories = [];
+        public static bool IsDeadUnit(Unit u) => u == null || u.disabled || u.unitState == Unit.UnitState.Destroyed;
+    }
 }
 
 public class Datum
@@ -52,9 +80,9 @@ public static class PlayerSettings
 public static class GameManager { public static GameInput playerInput; }
 public class GameInput
 {
-    public float Scroll;
+    public float Scroll, Lateral;
     public float GetAxis(string action) => action == "Zoom View" ? Scroll : 0;
-    public float GetAxisRaw(string action) => 0;
+    public float GetAxisRaw(string action) => action == "Move Lateral" ? Lateral : 0;
 }
 
 namespace HorusMod
@@ -120,12 +148,16 @@ namespace HorusMod.Interaction
     public class HorusSelection
     {
         public int Changes;
+        public Unit LastClick;
         public IReadOnlyList<Unit> Units { get; private set; } = [new Unit()];
+        public int Count => Units.Count;
+        public void SetTargets(params Unit[] targets) => Units = targets;
+        public void Purge() => Units = Units.Where(u => u != null && !u.disabled && u.unitState != Unit.UnitState.Destroyed).ToArray();
         public bool HasSelection => Units.Count > 0;
         public bool Contains(Unit unit) => Units.Contains(unit);
         public void Clear() { Units = []; Changes++; }
         public void SetHover(Unit unit) { }
-        public void Select(Unit unit, bool add, bool remove) => Changes++;
+        public void Select(Unit unit, bool add, bool remove) { LastClick = unit; Changes++; }
         public void SelectInScreenRect(Rect rect, bool add, bool remove, Camera camera) => Changes++;
         public void SelectDefinitionOnScreen(UnitDefinition definition, Camera camera) => Changes++;
         public void SelectAll(IEnumerable<Unit> units) => Changes++;
@@ -175,12 +207,22 @@ namespace HorusMod.Core
 {
     public partial class HorusManager
     {
+        private void LateDriveCamera() { }
+
         private bool horusActive = true, cursorStateCaptured = true, scrollAxisAvailable = true;
         private bool hideGUI, cursorLockedByHorus;
         private float rotationX, rotationY;
         private string yawInputText;
         public float spawnAltitude, spawnYaw;
-        public int Placements, Cancelled, Deleted, Duplicated, Focused;
+        public int Placements, Cancelled, Deleted, Duplicated;
+        public int Focused => CameraStateManager.i.transform.PoseWrites;
+        private bool HasPlacement => inputRouter.Tool == HorusTool.Place || inputRouter.Tool == HorusTool.MapPlace;
+        public bool nativePilotHandoff;
+        public bool AtHelm;
+        public int VehicleReturns;
+        private void ReleaseVehicle(string reason = null) { AtHelm = false; VehicleReturns++; }
+        private HorusSelection worldSelection => Selection;
+        public Func<Vector3, float> TerrainHeight;
         public bool IsPointerOverHorusUI, LastPlacementWasLiveOrdnance;
         public bool LastPlacementConsumed => true;
         public FormationKind CurrentFormation => default;
@@ -205,6 +247,7 @@ namespace HorusMod.Core
             inputRouter.Update(hideGUI);
             if (release) textInput.RequestRelease();
             SetHorusCursorLock(inputRouter.Looking);
+            LateUpdate();
         }
 
         public void SetFocus(bool focused)
@@ -216,7 +259,7 @@ namespace HorusMod.Core
         private static float ApplyRotationSnap(float yaw) => yaw;
         private static float NormalizeAngle(float yaw) => (yaw % 360 + 360) % 360;
         private void SetSpawnAltitude(float value) => spawnAltitude = value;
-        private bool TrySampleGroundHeight(Vector3 point, out float height) { height = 0; return true; }
+        private bool TrySampleGroundHeight(Vector3 point, out float height) { height = TerrainHeight?.Invoke(point) ?? 0f; return true; }
         public Vector2 RawScreenToScaledGui(Vector2 pos) => pos;
         public void HideGhost() { }
         public void UpdateGhostAt(WorldPick pick) { }
@@ -225,7 +268,6 @@ namespace HorusMod.Core
         public Unit PlaceAtMap(GlobalPosition point) => PlaceAtWorld(point.AsVector3());
         public void DeleteSelection() => Deleted++;
         public void DeleteUnits(Unit[] units) => Deleted++;
-        public void FocusSelection() => Focused++;
         public void DuplicateSelection() => Duplicated++;
         public void CycleFormation(int delta) { }
         public void ResetPlacementYaw() => spawnYaw = 0;

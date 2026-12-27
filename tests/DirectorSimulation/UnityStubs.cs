@@ -1,5 +1,5 @@
-// Minimal deterministic input and camera surface. Transform axes remain fixed
-// so tests can observe rotation requests and movement separately.
+// Minimal deterministic input and camera surface. Only pitch and yaw are
+// needed for free flight and tracking. Terrain and sight lines are test inputs.
 using UnityEngine.UI;
 
 namespace UnityEngine
@@ -58,13 +58,16 @@ namespace UnityEngine
         public static Vector2 operator -(Vector2 a, Vector2 b) => new(a.x - b.x, a.y - b.y);
     }
 
-    public readonly record struct Vector3(float x, float y, float z)
+    public record struct Vector3(float x, float y, float z)
     {
         public static Vector3 zero => default;
         public static Vector3 up => new(0, 1, 0);
+        public static Vector3 forward => new(0, 0, 1);
         public float sqrMagnitude => x * x + y * y + z * z;
         public static Vector3 operator +(Vector3 a, Vector3 b) => new(a.x + b.x, a.y + b.y, a.z + b.z);
+        public static Vector3 operator -(Vector3 a, Vector3 b) => new(a.x - b.x, a.y - b.y, a.z - b.z);
         public static Vector3 operator *(Vector3 a, float b) => new(a.x * b, a.y * b, a.z * b);
+        public static Vector3 operator /(Vector3 a, float b) => new(a.x / b, a.y / b, a.z / b);
         public static Vector3 ClampMagnitude(Vector3 v, float max) =>
             v.sqrMagnitude <= max * max ? v : v * (max / MathF.Sqrt(v.sqrMagnitude));
         public static float Distance(Vector3 a, Vector3 b) => MathF.Sqrt((a + b * -1f).sqrMagnitude);
@@ -78,6 +81,13 @@ namespace UnityEngine
 
     public static class Mathf
     {
+        public const float Rad2Deg = 180f / MathF.PI;
+        public static float Atan2(float y, float x) => MathF.Atan2(y, x);
+        public static float DeltaAngle(float from, float to)
+        {
+            float delta = (to - from) % 360f;
+            return delta > 180f ? delta - 360f : delta < -180f ? delta + 360f : delta;
+        }
         public static float Max(float a, float b) => MathF.Max(a, b);
         public static float Min(float a, float b) => MathF.Min(a, b);
         public static bool Approximately(float a, float b) => Math.Abs(a - b) < 1e-6f;
@@ -88,15 +98,41 @@ namespace UnityEngine
     public readonly record struct Quaternion(float pitch, float yaw)
     {
         public static Quaternion Euler(float x, float y, float z) => new(x, y);
+        public static Vector3 operator *(Quaternion view, Vector3 v)
+        {
+            float p = view.pitch / Mathf.Rad2Deg, h = view.yaw / Mathf.Rad2Deg;
+            float forward = v.y * MathF.Sin(p) + v.z * MathF.Cos(p);
+            return new(v.x * MathF.Cos(h) + forward * MathF.Sin(h),
+                v.y * MathF.Cos(p) - v.z * MathF.Sin(p),
+                forward * MathF.Cos(h) - v.x * MathF.Sin(h));
+        }
     }
 
     public class Transform
     {
+        public float Zoom = 1;
+        public Vector3 TransformPoint(Vector3 local) => position + local * Zoom;
         public Vector3 position;
         public Quaternion rotation;
-        public Vector3 forward => new(0, 0, 1);
-        public Vector3 right => new(1, 0, 0);
-        public Vector3 up => Vector3.up;
+        public int PoseWrites;
+        public Vector3 eulerAngles => new(rotation.pitch, rotation.yaw, 0);
+        public Vector3 forward => rotation * Vector3.forward;
+        public Vector3 right => rotation * new Vector3(1, 0, 0);
+        public Vector3 up => rotation * Vector3.up;
+        public void SetPositionAndRotation(Vector3 eye, Quaternion view)
+        {
+            position = eye;
+            rotation = view;
+            PoseWrites++;
+        }
+    }
+
+    public enum QueryTriggerInteraction { Ignore }
+    public static class Physics
+    {
+        public static Func<Vector3, Vector3, bool> Obstructed;
+        public static bool Linecast(Vector3 eye, Vector3 target, int layer, QueryTriggerInteraction triggers) =>
+            Obstructed?.Invoke(eye, target) ?? false;
     }
 
     public class Camera
@@ -111,8 +147,17 @@ namespace UnityEngine
     public struct RaycastHit { public Collider collider; }
     public class GameObject
     {
+        public bool activeInHierarchy = true;
+        public Transform transform = new();
+        public Transform rectTransform => transform;
         private readonly Selectable button = new();
         public T GetComponentInParent<T>() where T : class => button as T;
+    }
+    public static class Screen { public const int width = 1920, height = 1080; }
+    public static class RectTransformUtility
+    {
+        public static bool RectangleContainsScreenPoint(Transform rect, Vector2 point, Camera camera) =>
+            point.x >= rect.position.x && point.y >= rect.position.y;
     }
 }
 

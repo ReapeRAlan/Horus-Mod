@@ -33,6 +33,8 @@ namespace HorusMod.Economy
 
         public float productionIntervalSeconds;
         public float productionTimer;
+        // Waiting for a safe exit never consumes another production cycle.
+        internal float productionRetryDelay;
 
         public int maxActiveProducedUnits;
         public List<Unit> activeProducedUnits = new List<Unit>();
@@ -54,6 +56,7 @@ namespace HorusMod.Economy
         public bool isVirtual;
         public string visualBuilding;
         public string lastStatus;
+        [System.NonSerialized] internal int announcedFullLimit;
         public float nextAnchorRetryTime;
         public int anchorSpawnFailures;
     }

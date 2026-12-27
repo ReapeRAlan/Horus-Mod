@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.5.0-beta.1] — Horus Mod Director prerelease
+
+- Replace the Starter layout with a collapsible **Units**, **Orders** and **Factories** sidebar, a contextual bar, a heading display, search shortcuts and three panel sizes.
+- Follow moving units or groups, orbit the selection and adjust free-camera speed with altitude. Check ship spacing and the final placement point before spawning.
+- Add solo **Drive vehicle**, **Take helm** and **Enter cockpit** actions. **Guide via AI** remains available separately. The cockpit uses native flight bindings without transferring ownership.
+- Bind the selected weapon and ammunition display on cockpit entry, including a return to the same aircraft. Restore the flight HUD after camera and map changes. Keep the seat through ordinary map or pause transitions and log the reason for a handback.
+- In solo play, request autopilot guidance when leaving a viable flight. For parked, low or slow aircraft and interrupted guidance, try pausing simulation time while the camera stays usable.
+- Add per-site Sandbox reinforcement orders, blocked-exit retries and an expanded-map overlay for live factory outputs in solo play. Click overlapping contacts to cycle them.
+- Use numeric plugin version **1.5.0** for BepInEx. The release asset and startup marker identify **1.5.0-beta.1**. Physical testing of this exact build, remote clients and dedicated servers remain pending. See the [guide](docs/director-preview.md) and [coverage](docs/validation-1.5.0-beta.1.md).
+
 ## [1.4.5] — Faction liveries and aircraft presets
 
 - Start aircraft with a matching built-in faction skin and a random compatible native preset when available. Each spawn draws a whole preset with fuel.

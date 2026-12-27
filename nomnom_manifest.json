@@ -1,7 +1,7 @@
 {
   "id": "HorusMod",
-  "displayName": "Horus Mod Starter",
-  "description": "A Game Master/Free Camera utility mod that allows the host or local player to spawn aircraft, vehicles, ships, and buildings in real time.",
+  "displayName": "Horus Mod Director",
+  "description": "Opt-in beta for Nuclear Option. Direct a mission with free camera, unit placement, orders and reinforcements.",
   "urls": {
     "website": "https://github.com/ReapeRAlan/Horus-Mod"
   },
@@ -13,8 +13,8 @@
   "autoUpdateArtifacts": false,
   "artifacts": [
     {
-      "version": "1.4.5",
-      "artifactUrl": "https://github.com/ReapeRAlan/Horus-Mod/releases/download/v1.4.5/Horus_Mod_Starter_v1.4.5.zip"
+      "version": "1.5.0-beta.1",
+      "artifactUrl": "https://github.com/ReapeRAlan/Horus-Mod/releases/download/v1.5.0-beta.1/Horus_Mod_Director_v1.5.0-beta.1.zip"
     }
   ]
 }

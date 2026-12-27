@@ -177,12 +177,14 @@ namespace HorusMod.Core
 
         internal void DrawManageConfiguration()
         {
-            GUILayout.Label($"Selection: {(WorldSelection != null ? WorldSelection.Count : 0)}", HorusTheme.TitleText);
+            GUILayout.Label($"Selected units   {WorldSelection?.Count ?? 0}", HorusTheme.TitleText);
+            DrawControlAction();
             GUILayout.BeginHorizontal();
             GUI.enabled = WorldSelection != null && WorldSelection.HasSelection;
-            if (HorusWidgets.Secondary("Focus (F)")) FocusSelection();
-            if (HorusWidgets.Secondary("Duplicate (Ctrl+D)")) QueueUiAction(DuplicateSelection);
-            if (HorusWidgets.Danger("Delete (Del)")) QueueUiAction(DeleteSelection);
+            if (HorusWidgets.Secondary(Following ? "Release (F)" : "Follow (F)")) QueueUiAction(FocusSelection);
+            GUI.enabled = GUI.enabled && HorusPermissions.CanSpawn();
+            if (HorusWidgets.Secondary(windowRect.width < 400f ? "Duplicate" : "Duplicate (Ctrl+D)")) QueueUiAction(DuplicateSelection);
+            if (HorusWidgets.Danger(windowRect.width < 400f ? "Delete" : "Delete (Del)")) QueueUiAction(DeleteSelection);
             GUI.enabled = true;
             GUILayout.EndHorizontal();
             if (WorldSelection != null)
@@ -282,8 +284,8 @@ namespace HorusMod.Core
 
         internal void DrawRtsConfiguration()
         {
+            DrawFactionSelector();
             DrawStatusModeSection();
-            DrawRtsCommanderUI();
             DrawRtsFactoriesUI();
         }
 
@@ -331,78 +333,41 @@ namespace HorusMod.Core
             return open;
         }
 
+        private bool confirmRtsSwitch;
+        private bool confirmBudgetReset;
+
         private void DrawStatusModeSection()
         {
-            GUILayout.Box("══ STATUS & MODE ══");
-
-            if (GameManager.gameState != GameState.SinglePlayer && GameManager.gameState != GameState.Multiplayer)
+            if (economyManager == null) return;
+            bool sandbox = economyManager.CurrentMode == HorusMode.Sandbox;
+            bool previous = GUI.enabled;
+            GUI.enabled = previous && HorusPermissions.CanSpawn() && MissionManager.IsRunning;
+            if (sandbox && confirmRtsSwitch)
             {
-                GUILayout.Label("Status: Not in mission (Game State is " + GameManager.gameState + ")");
-            }
-
-            if (Encyclopedia.i == null)
-            {
-                Color prev = GUI.color;
-                GUI.color = Color.red;
-                GUILayout.Label("Error: Encyclopedia not loaded yet.");
-                GUI.color = prev;
-                return;
-            }
-
-            // --- Permission Label ---
-            GUILayout.BeginHorizontal();
-            GUILayout.Label("Permission: ", GUILayout.Width(80));
-            Color c = GUI.color;
-            if (HorusPermissions.IsMultiplayerClient())
-            {
-                GUI.color = new Color(1f, 0.4f, 0.4f);
-                GUILayout.Label("Client — View Only");
-            }
-            else if (HorusPermissions.IsMultiplayerHost())
-            {
-                GUI.color = new Color(0.4f, 1f, 0.4f);
-                GUILayout.Label("Local Multiplayer Host");
+                GUILayout.Label("Switching to RTS resets all budgets and pauses free orders. Resume them manually in Sandbox.", HorusTheme.Notice);
+                GUILayout.BeginHorizontal();
+                if (HorusWidgets.Secondary("Stay in Sandbox")) QueueUiAction(() => confirmRtsSwitch = false);
+                if (HorusWidgets.Danger("Reset & enter RTS")) QueueUiAction(() => SwitchEconomyMode(1));
+                GUILayout.EndHorizontal();
             }
             else
             {
-                GUI.color = new Color(0.4f, 1f, 0.4f);
-                GUILayout.Label("Single Player");
+                int mode = sandbox ? 0 : 1;
+                int requested = GUILayout.SelectionGrid(mode, modeNames, 2);
+                if (requested != mode)
+                {
+                    if (requested == 1) QueueUiAction(() => confirmRtsSwitch = true);
+                    else QueueUiAction(() => SwitchEconomyMode(0));
+                }
             }
-            GUILayout.EndHorizontal();
-            
-            GUILayout.BeginHorizontal();
-            GUILayout.Label("Server: ", GUILayout.Width(80));
-            GUI.color = new Color(1f, 0.6f, 0.2f);
-            GUILayout.Label("Dedicated Server — Unsupported");
-            GUI.color = c;
-            GUILayout.EndHorizontal();
-
-            // --- Current Mode Label ---
-            GUILayout.BeginHorizontal();
-            GUILayout.Label("Mode: ", GUILayout.Width(80));
-            GUILayout.Label(HorusPermissions.GetModeLabel());
-            GUILayout.EndHorizontal();
-
-            // --- Economy Mode Selector ---
-            GUILayout.Space(5);
-            int oldMode = (economyManager != null && economyManager.CurrentMode == HorusMode.RtsCommander) ? 1 : 0;
-            bool canEditMode = GUI.enabled;
-            GUI.enabled = canEditMode && HorusPermissions.CanSpawn();
-            int newMode = GUILayout.SelectionGrid(oldMode, modeNames, 2);
-            GUI.enabled = canEditMode;
-            if (newMode != oldMode && economyManager != null)
-                QueueUiAction(() => SwitchEconomyMode(newMode));
-
-            GUILayout.Label("Sandbox has no income or charges. Start reinforcements per site. Entering RTS pauses these orders and resets budgets.", HorusTheme.Hint);
-            if (oldMode == 1)
-                GUILayout.Label(economyManager.GroupPurchasesEnabled
-                    ? "RTS charges for each unit in a group."
-                    : "Group purchases are disabled in RTS.", HorusTheme.Hint);
+            GUI.enabled = previous;
         }
 
         private void SwitchEconomyMode(int newMode)
         {
             if (economyManager == null || !HorusPermissions.CanSpawn() || !MissionManager.IsRunning) return;
+            if (newMode == 1 && (!confirmRtsSwitch || economyManager.CurrentMode != HorusMode.Sandbox)) return;
+            confirmRtsSwitch = confirmBudgetReset = false;
             if (newMode == 1)
             {
                 int factionCount = FactionRegistry.factions?.Count ?? 0;
@@ -418,6 +383,7 @@ namespace HorusMod.Core
             else
             {
                 economyManager.PauseForSandbox();
+                if (factoryPage == FactoryPage.Budget) OpenFactoryPage(FactoryPage.Sites);
                 HorusLog.Info("UI", "[RTS Economy] Switched to Sandbox Mode.");
             }
         }
@@ -430,7 +396,7 @@ namespace HorusMod.Core
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("Reset Altitude")) SetSpawnAltitude(0f);
             if (GUILayout.Button("Reset Yaw")) { spawnYaw = 0f; yawInputText = "0"; }
-            if (GUILayout.Button("Reset Window")) windowRect = HorusPrefs.ResetWindow();
+            if (GUILayout.Button("Reset Window")) QueueUiAction(() => windowRect = HorusPrefs.ResetWindow());
             GUILayout.EndHorizontal();
 
             // Altitude & Yaw sliders
@@ -1664,6 +1630,13 @@ namespace HorusMod.Core
                 cachedLoadoutNames[i] = $"{i}: {(string.IsNullOrEmpty(parameters.StandardLoadouts[i].Name) ? "Preset " + i : parameters.StandardLoadouts[i].Name)}";
         }
 
+        private void SetPanelSize(float width, float height)
+        {
+            windowRect.size = new Vector2(width, height);
+            ClampWindowRect();
+            HorusPrefs.SaveWindow(windowRect);
+        }
+
         private void DrawSettingsSection()
         {
             GUILayout.Label("Free camera", HorusTheme.TitleText);
@@ -1701,6 +1674,23 @@ namespace HorusMod.Core
 
             GUILayout.Space(8f);
             GUILayout.Label("Interface", HorusTheme.TitleText);
+            HorusPrefs.ShowStrip = GUILayout.Toggle(HorusPrefs.ShowStrip, " Bottom action bar");
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("Compact")) QueueUiAction(() => SetPanelSize(360f, 560f));
+            if (GUILayout.Button("Standard")) QueueUiAction(() => SetPanelSize(390f, 760f));
+            if (GUILayout.Button("Wide")) QueueUiAction(() => SetPanelSize(510f, 820f));
+            GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("Fit sidebar")) QueueUiAction(() => windowRect = HorusPrefs.ResetWindow());
+            if (GUILayout.Button("Previous layout")) QueueUiAction(() =>
+            {
+                windowRect = HorusPrefs.PreviousWindow;
+                ClampWindowRect();
+                HorusPrefs.SaveWindow(windowRect);
+            });
+            GUILayout.EndHorizontal();
+            GUILayout.Label($"Horus Director  /  {HorusPlugin.ReleaseVersion}", HorusTheme.LabelSmall);
+
             GUILayout.Label($"UI Scale: {HorusPlugin.UIScale.Value:F2}x");
             float newScale = GUILayout.HorizontalSlider(HorusPlugin.UIScale.Value, 0.5f, 2.5f);
             if (Mathf.Abs(newScale - HorusPlugin.UIScale.Value) > 0.05f)
@@ -1711,7 +1701,7 @@ namespace HorusMod.Core
             GUILayout.Space(5);
             if (GUILayout.Button("Reset Window Position"))
             {
-                windowRect = HorusPrefs.ResetWindow();
+                QueueUiAction(() => windowRect = HorusPrefs.ResetWindow());
             }
             GUILayout.Label("Hint: Press Ctrl+F10 to emergency reset UI.", HorusTheme.LabelMuted);
         }
@@ -1783,6 +1773,8 @@ namespace HorusMod.Core
                 showPlacementTools = false;
                 showGroupTools = false;
                 showFactoryTools = false;
+                factoryPage = null;
+                confirmRtsSwitch = confirmBudgetReset = false;
             }
 
             if (economyManager?.ConfigSaveBlocked == true)
@@ -2091,23 +2083,62 @@ namespace HorusMod.Core
             if (HorusPermissions.CanSpawn())
             {
                 GUILayout.Space(3);
-                if (GUILayout.Button("↺ Reset Match Economy") && economyManager.ResetMatchEconomy())
+                if (confirmBudgetReset)
                 {
-                    HorusLog.Info("UI", "[RTS Economy] Match economy reset by host.");
-                    if (SceneSingleton<GameplayUI>.i != null)
-                    {
-                        SceneSingleton<GameplayUI>.i.GameMessage("Horus: RTS economy reset to defaults.");
-                    }
+                    GUILayout.Label("Reset the budgets of every faction?", HorusTheme.Notice);
+                    GUILayout.BeginHorizontal();
+                    if (HorusWidgets.Secondary("Cancel")) QueueUiAction(() => confirmBudgetReset = false);
+                    if (HorusWidgets.Danger("Reset all budgets"))
+                        QueueUiAction(() =>
+                        {
+                            if (!confirmBudgetReset || !HorusPermissions.CanSpawn() || !MissionManager.IsRunning) return;
+                            confirmBudgetReset = false;
+                            HorusToasts.Show(economyManager?.ResetMatchEconomy() == true
+                                ? "Faction budgets reset." : "Economy unavailable. Check mission status.");
+                        });
+                    GUILayout.EndHorizontal();
                 }
+                else if (HorusWidgets.Danger("Reset match economy..."))
+                    QueueUiAction(() => confirmBudgetReset = true);
             }
         }
 
+        private enum FactoryPage { Sites, Build, Files, Budget }
+        private static readonly string[] sandboxPages = { "Sites", "Build", "Files" };
+        private static readonly string[] rtsPages = { "Sites", "Build", "Files", "Budget" };
+        private FactoryPage? factoryPage;
         private bool showFactoryTools = true;
+
+        private void OpenFactoryPage(FactoryPage page)
+        {
+            factoryPage = page;
+            confirmBudgetReset = false;
+            HorusWindowRoot.ResetRtsScroll();
+        }
+
+        private void SelectFactory(RtsFactory factory)
+        {
+            selectedFactory = factory;
+            selectedFactoryQueueIndex = 0;
+            OpenFactoryPage(FactoryPage.Sites);
+        }
+
+        private void FactoryPlaced(RtsFactory factory)
+        {
+            SelectFactory(factory);
+            string hint = factory.factoryType == RtsFactoryType.Economy
+                ? "Income only in RTS. Use a production site to build units."
+                : economyManager?.CurrentMode == HorusMode.Sandbox
+                    ? "Select Start free reinforcements to produce units."
+                    : "Check production and budget under Sites.";
+            HorusToasts.Show($"{factory.displayName} placed. {hint}");
+        }
+
         private RtsFactory selectedFactory = null;
         private RtsFactory pendingFactorySelection;
         private bool pendingFactorySelectionSet;
         private RtsFactory pendingFactoryDelete;
-        private int selectedPresetIndex = 0;
+        private int selectedPresetIndex = -1;
         private int selectedFactoryQueueIndex = 0;
         private float lastFactoryCreateActionTime = -999f;
         private List<FactoryPreset> cachedFactoryPresetSource;
@@ -2117,10 +2148,21 @@ namespace HorusMod.Core
         {
             if (cachedFactoryPresetSource == presets && cachedFactoryPresetNames?.Length == presets.Count)
                 return cachedFactoryPresetNames;
+            string previous = selectedPresetIndex >= 0 && selectedPresetIndex < (cachedFactoryPresetNames?.Length ?? 0)
+                ? cachedFactoryPresetNames[selectedPresetIndex] : null;
             cachedFactoryPresetSource = presets;
             cachedFactoryPresetNames = new string[presets.Count];
             for (int i = 0; i < presets.Count; i++)
                 cachedFactoryPresetNames[i] = presets[i]?.presetName ?? $"Preset {i + 1}";
+            // An income-only outpost is the first built-in preset. Prefer a working queue.
+            selectedPresetIndex = previous == null ? -1 : Array.IndexOf(cachedFactoryPresetNames, previous);
+            if (selectedPresetIndex < 0)
+            {
+                bool Productive(FactoryPreset p) => p != null && p.produceUnits &&
+                    p.productionUnitKeys?.Count > 0 && p.type != nameof(RtsFactoryType.Economy);
+                selectedPresetIndex = presets.FindIndex(p => Productive(p) && p.type == nameof(RtsFactoryType.GroundProduction));
+                if (selectedPresetIndex < 0) selectedPresetIndex = Mathf.Max(0, presets.FindIndex(Productive));
+            }
             return cachedFactoryPresetNames;
         }
 
@@ -2138,135 +2180,172 @@ namespace HorusMod.Core
             return Mathf.Clamp(value, min, max);
         }
 
-        private void DrawReinforcementControls(RtsFactoryManager manager, RtsFactory factory, bool isHost)
+        // Report the first condition the player can act on. A full cap is a wait,
+        // not a configuration error. The player can still start a waiting order.
+        private string ProductionBlock(RtsFactoryManager manager, RtsFactory factory)
         {
-            if (!isHost) return;
+            if (manager.PresetsReadFailed || manager.SnapshotReadFailed) return "Repair the factory files under Files.";
+            if (!manager.Config.settings.enableFactories) return "Enable factories in rts_factories.json and reload under Files.";
+            if (factory.anchorDestroyed) return "Anchor destroyed. Build a new site.";
+            if (!manager.TryGetFactoryHQ(factory, out _, out string reason)) return reason;
+            if (!factory.enabled) return "Site disabled. Enable the site below.";
+            if (factory.factoryType == RtsFactoryType.Economy) return null;
+            if (!manager.Config.settings.factoryProductionEnabled) return "Enable factoryProductionEnabled in rts_factories.json and reload under Files.";
+            if (!factory.produceUnits) return "Production disabled. Enable production below.";
+            if (factory.productionUnitKeys == null || factory.productionUnitKeys.Count == 0)
+                return "Queue empty. Choose a unit in the catalog and add it to this site.";
+            if (economyManager?.CurrentMode == HorusMode.RtsCommander && !economyManager.MatchReady)
+                return economyManager.MatchUnavailableReason ?? "Waiting for the economy.";
+            if (!factory.isVirtual && !string.IsNullOrEmpty(factory.anchorUnitName) && !RtsFactoryManager.HasLiveAnchor(factory))
+                return "Attached unit missing. Restore its anchor or create another site.";
+            return null;
+        }
+
+        private void StartFactoryOrder(RtsFactoryManager manager, RtsFactory factory)
+        {
+            if (!HorusPermissions.CanSpawn() || !manager.activeFactories.Contains(factory)) return;
+            if (manager.StartReinforcements(factory))
+                HorusToasts.Show($"Free reinforcements started at {factory.displayName}.");
+            else
+                HorusToasts.Show(ProductionBlock(manager, factory) ?? "Could not start. Check the site and mission mode.");
+        }
+
+        private void DrawReinforcementControls(RtsFactoryManager manager, RtsFactory factory, string blocked)
+        {
             var order = factory.Reinforcements;
-            GUILayout.Box("Sandbox reinforcements · this session");
-            if (!order.Running && !order.Paused)
+            bool wasEnabled = GUI.enabled;
+            if (order.Running || order.Paused)
             {
-                var mode = (ReinforcementMode)GUILayout.SelectionGrid((int)order.Mode, reinforcementModes, 2);
-                int size = order.Quantity, batches = order.Batches;
-                if (order.Mode != ReinforcementMode.Continuous)
-                    size = ReinforcementStep(order.Mode == ReinforcementMode.Replenish ? "Target active" : "Units per batch", size, 1, 100);
-                if (order.Mode == ReinforcementMode.Repeat)
-                    batches = ReinforcementStep("Batches", batches, 2, 100);
-                int interval = ReinforcementStep("Interval (s)", order.Interval, 1, 3600, 10);
-                int limit = ReinforcementStep("Max active", order.Limit, 1, 100);
-                if (mode != order.Mode || size != order.Quantity || batches != order.Batches ||
-                    interval != order.Interval || limit != order.Limit)
-                    QueueUiAction(() => order.Configure(mode, size, batches, interval, limit));
-                bool canStart = factory.enabled && factory.produceUnits && !factory.anchorDestroyed &&
-                    factory.productionUnitKeys?.Count > 0 && manager.Config.settings.enableFactories &&
-                    manager.Config.settings.factoryProductionEnabled;
-                if (!canStart)
-                    GUILayout.Label("Enable a production site and add a unit to its queue.", HorusTheme.Notice);
-                else if (GUILayout.Button("Start free reinforcements"))
-                    QueueUiAction(() => manager.StartReinforcements(factory));
+                string amount = order.Total > 0 ? $"{order.Produced}/{order.Total}" : order.Produced.ToString();
+                GUILayout.Label($"{reinforcementModes[(int)order.Mode]}  ·  {amount} delivered  ·  {Mathf.Max(0f, order.Interval - order.Elapsed):F1}s left", HorusTheme.Hint);
+                GUILayout.BeginHorizontal();
+                GUI.enabled = wasEnabled && (order.Running || blocked == null);
+                if (order.Running)
+                {
+                    if (HorusWidgets.Secondary("Pause"))
+                        QueueUiAction(() => { if (HorusPermissions.CanSpawn()) order.Pause(); });
+                }
+                else if (HorusWidgets.Primary("Resume")) QueueUiAction(() => StartFactoryOrder(manager, factory));
+                GUI.enabled = wasEnabled;
+                if (HorusWidgets.Secondary("Cancel remaining"))
+                    QueueUiAction(() => { if (HorusPermissions.CanSpawn()) order.Cancel(); });
+                GUILayout.EndHorizontal();
                 return;
             }
 
-            string amount = order.Total > 0 ? $"{order.Produced}/{order.Total}" : order.Produced.ToString();
-            GUILayout.Label($"{reinforcementModes[(int)order.Mode]} · {amount} produced · {order.Interval - order.Elapsed:F1}s left");
-            GUILayout.BeginHorizontal();
-            if (order.Running)
-            {
-                if (GUILayout.Button("Pause")) QueueUiAction(order.Pause);
-            }
-            else if (GUILayout.Button("Resume"))
+            GUI.enabled = wasEnabled && blocked == null;
+            if (HorusWidgets.Primary("Start free reinforcements", GUILayout.Height(34f)))
+                QueueUiAction(() => StartFactoryOrder(manager, factory));
+            GUI.enabled = wasEnabled;
+            GUILayout.Label("Sandbox orders last for this session only.", HorusTheme.Hint);
+
+            var mode = (ReinforcementMode)GUILayout.SelectionGrid((int)order.Mode, reinforcementModes, 2);
+            int size = order.Quantity, batches = order.Batches;
+            if (order.Mode != ReinforcementMode.Continuous)
+                size = ReinforcementStep(order.Mode == ReinforcementMode.Replenish ? "Target active" : "Units per batch", size, 1, 100);
+            if (order.Mode == ReinforcementMode.Repeat)
+                batches = ReinforcementStep("Batches", batches, 2, 100);
+            int interval = ReinforcementStep("Interval (s)", order.Interval, 1, 3600, 10);
+            int limit = ReinforcementStep("Max active", order.Limit, 1, 100);
+            if (mode != order.Mode || size != order.Quantity || batches != order.Batches ||
+                interval != order.Interval || limit != order.Limit)
                 QueueUiAction(() =>
                 {
-                    if (!manager.StartReinforcements(factory))
-                        HorusToasts.Show("Cannot resume. Check the factory, production switch and queue.");
+                    if (HorusPermissions.CanSpawn() && manager.activeFactories.Contains(factory))
+                        order.Configure(mode, size, batches, interval, limit);
                 });
-            if (GUILayout.Button("Cancel remaining")) QueueUiAction(order.Cancel);
-            GUILayout.EndHorizontal();
+            int cap = order.ActiveLimit(factory.maxActiveProducedUnits);
+            if (order.Mode == ReinforcementMode.Replenish && cap < order.Quantity)
+                GUILayout.Label($"The site and order limits allow only {cap} active units.", HorusTheme.Notice);
+            else if (order.Total > cap)
+                GUILayout.Label($"After {cap} active units, production waits for a free slot.", HorusTheme.Hint);
         }
 
         private void DrawRtsFactoriesUI()
         {
-            if (RtsFactoryManager.Instance == null || RtsFactoryManager.Instance.Config == null)
+            var manager = RtsFactoryManager.Instance;
+            bool sandbox = economyManager?.CurrentMode != HorusMode.RtsCommander;
+            bool isHost = HorusPermissions.CanSpawn();
+            var page = factoryPage ?? (isHost && manager?.activeFactories.Count == 0 ? FactoryPage.Build : FactoryPage.Sites);
+            if (sandbox && page == FactoryPage.Budget) page = FactoryPage.Sites;
+            var pages = sandbox ? sandboxPages : rtsPages;
+            var requested = (FactoryPage)GUILayout.SelectionGrid((int)page, pages, pages.Length);
+            if (requested != page) QueueUiAction(() => OpenFactoryPage(requested));
+
+            if (page == FactoryPage.Budget)
             {
-                GUILayout.Label("Factories manager not initialized.");
+                GUILayout.Label(economyManager.GroupPurchasesEnabled
+                    ? "RTS charges for each unit in a group." : "Group purchases are disabled in RTS.", HorusTheme.Hint);
+                DrawRtsCommanderUI();
                 return;
             }
-
-            var manager = RtsFactoryManager.Instance;
+            if (manager?.Config?.settings == null)
+            {
+                GUILayout.Label("Waiting for factory settings.", HorusTheme.Notice);
+                return;
+            }
             if (Event.current.type == EventType.Layout)
             {
                 if (pendingFactoryDelete != null)
                 {
                     RtsFactory deleting = pendingFactoryDelete;
                     pendingFactoryDelete = null;
-                    manager.DeleteFactory(deleting);
-                    if (ReferenceEquals(selectedFactory, deleting)) selectedFactory = null;
+                    if (isHost) manager.DeleteFactory(deleting);
                 }
                 if (pendingFactorySelectionSet)
                 {
-                    selectedFactory = pendingFactorySelection;
+                    SelectFactory(pendingFactorySelection);
                     pendingFactorySelection = null;
                     pendingFactorySelectionSet = false;
-                    selectedFactoryQueueIndex = 0;
                 }
                 if (selectedFactory != null && !manager.activeFactories.Contains(selectedFactory))
                     selectedFactory = null;
             }
-            var presets = manager.Config.factoryPresets;
-            bool isHost = HorusPermissions.CanSpawn();
 
-            GUILayout.Space(5);
-            if (!Section("Factories & reinforcements", ref showFactoryTools)) return;
-
-            bool sandbox = economyManager?.CurrentMode == HorusMode.Sandbox;
-            bool paused = !sandbox && economyManager?.MatchReady != true;
             bool blocked = manager.PresetsReadFailed || manager.SnapshotReadFailed;
             if (blocked) DrawFactoryFileWarning(manager);
-            else if (paused && economyManager?.CurrentMode == HorusMode.RtsCommander)
-                GUILayout.Label("Factories are paused while the economy is unavailable.", HorusTheme.Notice);
-            else GUILayout.Label(sandbox ? "Select a site to start free reinforcements. Saved sites load with reinforcements off."
-                                         : "Returning to Sandbox pauses RTS production.", HorusTheme.Hint);
-            GUILayout.Label($"Factories System: {(manager.Config.settings.enableFactories ? "Enabled" : "Disabled")}");
-            if (!isHost)
+            if (!isHost) GUILayout.Label("Only the host can build, produce or edit factories.", HorusTheme.Hint);
+            if (page == FactoryPage.Files)
             {
-                GUILayout.Label("Host only: factory edits, spawning, save/load, config changes, and production ticks are blocked.");
+                GUILayout.Label("Saved sites keep their queues and RTS timers. Free orders and live units do not carry into a new mission.", HorusTheme.Hint);
+                DrawFactoryBulkPanel(manager, isHost);
+                return;
             }
 
-            if (manager.activeFactories.Count == 0)
+            bool previousEnabled = GUI.enabled;
+            GUI.enabled = previousEnabled && !blocked;
+            if (page == FactoryPage.Build)
+                DrawFactoryCreationPanel(manager, manager.Config.factoryPresets, isHost);
+            else if (selectedFactory != null)
             {
-                GUILayout.Label(!blocked && economyManager?.CurrentMode == HorusMode.Sandbox && isHost && !manager.InstancesInitialized
-                    ? "Use Load Factories to see saved sites in Sandbox. Entering RTS also loads them automatically."
-                    : "No factories loaded.", HorusTheme.Hint);
+                if (HorusWidgets.Ghost($"All sites ({manager.activeFactories.Count})"))
+                {
+                    pendingFactorySelection = null;
+                    pendingFactorySelectionSet = true;
+                }
+                DrawSelectedFactoryPanel(manager, isHost);
+            }
+            else if (manager.activeFactories.Count == 0)
+            {
+                GUILayout.Label("No sites loaded. Choose Build to place one or Files to load saved sites.", HorusTheme.Hint);
             }
             else
             {
-                GUILayout.Label("Active Factories:");
-                for (int i = 0; i < manager.activeFactories.Count; i++)
+                foreach (var factory in manager.activeFactories)
                 {
-                    var factory = manager.activeFactories[i];
-                    string prefix = selectedFactory == factory ? "* " : "  ";
-                    string status = !factory.enabled || !manager.Config.settings.enableFactories ? "OFF" :
-                        sandbox && factory.Reinforcements.Complete ? "DONE" :
-                        sandbox && !factory.Reinforcements.Running && !factory.Reinforcements.Paused ? "OFF" :
-                        sandbox && (!factory.Reinforcements.Running || !factory.produceUnits || !manager.Config.settings.factoryProductionEnabled) ? "PAUSED" :
-                        paused || blocked || !manager.TryGetFactoryHQ(factory, out _, out _) ? "PAUSED" : "ON";
-                    if (GUILayout.Button($"{prefix}{i + 1}. {factory.displayName} ({factory.factionName}) - {status}"))
+                    if (factory == null) continue;
+                    string status = FactoryState(manager, factory, sandbox, ProductionBlock(manager, factory));
+                    GUILayout.BeginVertical(HorusTheme.Card);
+                    if (HorusWidgets.Secondary(HorusWidgets.Ellipsize(factory.displayName, HorusTheme.ButtonSecondary, windowRect.width - 100f)))
                     {
                         pendingFactorySelection = factory;
                         pendingFactorySelectionSet = true;
                     }
+                    GUILayout.Label($"{factory.factionName}  ·  {status}", HorusTheme.Hint);
+                    GUILayout.EndVertical();
                 }
             }
-
-            GUILayout.Space(5);
-            bool previousEnabled = GUI.enabled;
-            GUI.enabled = previousEnabled && !blocked;
-            DrawSelectedFactoryPanel(manager, isHost);
-            GUILayout.Space(5);
-            DrawFactoryCreationPanel(manager, presets, isHost);
             GUI.enabled = previousEnabled;
-            GUILayout.Space(5);
-            GUILayout.Label("Save keeps sites, queues and timers. A new mission recreates Horus buildings and starts with zero produced units.", HorusTheme.Hint);
-            DrawFactoryBulkPanel(manager, isHost);
         }
     }
 }

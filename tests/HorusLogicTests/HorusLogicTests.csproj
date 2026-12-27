@@ -24,6 +24,9 @@
     <Compile Include="../../src/Interaction/HorusTextInputPolicy.cs" Link="HorusTextInputPolicy.cs" />
     <Compile Include="../../src/Interaction/FocusViewPolicy.cs" Link="FocusViewPolicy.cs" />
     <Compile Include="../../src/Interaction/CameraShortcutInput.cs" Link="CameraShortcutInput.cs" />
+    <Compile Include="../../src/UI/DirectorLayout.cs" Link="DirectorLayout.cs" />
     <Compile Include="../../src/UI/CatalogRowLayout.cs" Link="CatalogRowLayout.cs" />
+    <Compile Include="../../src/Interaction/VehicleHelm.cs" Link="VehicleHelm.cs" />
+    <Compile Include="../../src/Interaction/FlightGuardPolicy.cs" Link="FlightGuardPolicy.cs" />
   </ItemGroup>
 </Project>

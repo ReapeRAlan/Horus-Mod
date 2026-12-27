@@ -23,6 +23,9 @@ namespace UnityEngine
     public struct Vector3
     {
         public float x, y, z;
+        public static Vector3 operator +(Vector3 a, Vector3 b) => new() { x=a.x+b.x, y=a.y+b.y, z=a.z+b.z };
+        public static Vector3 operator *(Vector3 v, float scale) => new() { x=v.x*scale, y=v.y*scale, z=v.z*scale };
+        public GlobalPosition ToGlobalPosition() => new(x, y, z);
         public static float Distance(Vector3 a, Vector3 b)
         {
             float dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
@@ -32,7 +35,8 @@ namespace UnityEngine
     public class Transform { public Vector3 position; }
 }
 public readonly record struct GlobalPosition(float x, float y, float z);
-public class UnitDefinition { public string jsonKey; public string unitName; public float value, length, width; }
+public static class Datum { public static float LocalSeaY => 0f; }
+public class UnitDefinition { public string jsonKey; public string unitName; public float value, length, width; public Vector3 spawnOffset; }
 public class ShipDefinition : UnitDefinition { }
 public class Unit
 {
@@ -82,6 +86,7 @@ namespace HorusMod.Logging
     {
         public static void Info(string area, string msg)
         {
+            if (msg.Contains("Factory at capacity: site=")) Fixture.CapNotices++;
             if (msg.Contains("Factory loaded: count=")) Fixture.Restores++;
             if (msg.Contains("Initialized match factories.")) Fixture.Inits++;
             if (msg.Contains("Init faction '")) Fixture.Budgets++;
@@ -109,19 +114,30 @@ namespace HorusMod.Economy
             return Fixture.Vehicle;
         }
 
-        private static Unit SpawnFactoryUnit(RtsFactory factory, UnitDefinition def)
+        private static int GetFactoryProductionCategory(UnitDefinition def) => 1;
+        private static bool TrySampleFactoryTerrainHeight(Vector3 position, out float groundY)
+        {
+            groundY = Fixture.GroundY.GetValueOrDefault();
+            return Fixture.GroundY.HasValue;
+        }
+        private static bool IsInsideFactoryAnchorFootprint(RtsFactory factory, Vector3 candidate, float margin) => false;
+
+        private Unit SpawnFactoryUnit(RtsFactory factory, UnitDefinition def)
         {
             Fixture.Attempts++;
-            if (factory.Reinforcements.Running && !ExitClear(new Vector3(), def)) return null;
+            var origin = new Vector3 { x=factory.globalX, y=factory.globalY, z=factory.globalZ };
+            var exit = GetFactoryGroundSpawnPosition(factory, def, origin, new Vector3 { z=1f }, new Vector3 { x=1f }, false);
+            if (!exit.HasValue) return null;
             Fixture.SpawnCount++;
             Fixture.ProducedUnit = new Unit { definition = def, unitName = def.unitName };
+            Fixture.ProducedUnit.transform.position = exit.Value;
             return Fixture.ProducedUnit;
         }
 
         private static Unit SpawnFactoryVisual(RtsFactory factory, string visualName, GlobalPosition position,
             float heading, FactionHQ hq, string context)
         {
-            if(context != "recreate" || visualName != "Large Factory") throw new Exception("Unexpected visual");
+            if((context != "recreate" && context != "create") || visualName != "Large Factory") throw new Exception("Unexpected visual");
             if(hq == null) Fixture.EarlyVisuals++;
             Fixture.VisualCount++;
             return new Building { NetworkHQ = hq, unitName = visualName };

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using HorusMod.Economy;
 using HorusMod.Interaction;
 using UnityEngine;
 
@@ -91,6 +92,11 @@ namespace HorusMod.UI
         {
             if (Event.current.type != EventType.Repaint) return;
             Texture2D white = HorusTheme.Pixel(Color.white);
+            if (DynamicMap.mapMaximized)
+            {
+                DrawFactoryMap(SceneSingleton<DynamicMap>.i, white);
+                return; // World-space brackets and orders do not project onto the map.
+            }
             foreach (OverlayItem item in items) DrawBracket(item.Rect, item.Color, item.Hover ? 1f : 2f, white);
 
             Camera cam = Camera.main;
@@ -175,6 +181,76 @@ namespace HorusMod.UI
                 GUI.Label(new Rect(Screen.width * 0.5f - 310f, 18f, 620f, 26f),
                     $"{groupOrderUnitCount} UNIT(S) · {HorusGroupOrderTargetPolicy.Prompt(groupOrderTargetMode)}",
                     HorusTheme.Pill);
+        }
+
+        private void DrawFactoryMap(DynamicMap map, Texture2D white)
+        {
+            if (!FactoryMapContacts.Available(map)) return;
+            const float r = FactoryMapContacts.HitRadius;
+            Unit hover = FactoryMapContacts.Pick(map, Input.mousePosition);
+            Unit labelUnit = null;
+            string faction = null;
+            Vector2 labelPoint = default;
+            Vector2 hoverPoint = default;
+            if (hover != null) FactoryMapContacts.TryProject(map, hover, out hoverPoint);
+            Color previous = GUI.color;
+            foreach (var site in RtsFactoryManager.Instance.activeFactories)
+            {
+                if (site?.activeProducedUnits == null) continue;
+                foreach (Unit unit in site.activeProducedUnits)
+                {
+                    if (!FactoryMapContacts.TryProject(map, unit, out var point)) continue;
+                    float x = point.x, y = Screen.height - point.y;
+                    bool selected = selection.Contains(unit);
+                    bool highlighted = selected || hover == unit;
+                    Color color = selected ? HorusTheme.Accent : Color.white;
+                    // Leave a visible game symbol intact. A tracked icon can also
+                    // be stale or hidden, so its presence alone is insufficient.
+                    if (!NativeIconVisible(map, unit, point))
+                    {
+                        var hq = unit.NetworkHQ;
+                        Color tint = hq != null && hq.faction != null ? hq.faction.color : color;
+                        GUI.color = HorusTheme.BgWindow;
+                        GUI.DrawTexture(new Rect(x - 10f, y - 10f, 20f, 20f), white);
+                        GUI.color = Color.white;
+                        var def = unit.definition;
+                        Sprite icon = def == null ? null : def.mapIcon != null ? def.mapIcon : def.friendlyIcon;
+                        HorusWidgets.SpriteImage(new Rect(x - 8f, y - 8f, 16f, 16f), icon, Color.Lerp(tint, Color.white, 0.35f));
+                    }
+                    DrawBracket(new Rect(x - r - 1f, y - r - 1f, r * 2f + 2f, r * 2f + 2f), HorusTheme.BgWindow, 3f, white);
+                    DrawBracket(new Rect(x - r, y - r, r * 2f, r * 2f), color, highlighted ? 2f : 1f, white);
+                    // Paint the selected name last, including when a second
+                    // contact shares its pixel at the current zoom.
+                    bool selectedAtHover = selected && selection.Count == 1 &&
+                        (hover == null || FactoryMapContacts.Pixel(point) == FactoryMapContacts.Pixel(hoverPoint));
+                    if (selectedAtHover || (labelUnit == null && hover == unit))
+                    {
+                        labelUnit = unit;
+                        faction = site.factionName;
+                        labelPoint = new Vector2(x, y);
+                    }
+                }
+            }
+            if (labelUnit != null)
+            {
+                float x = labelPoint.x, y = labelPoint.y;
+                if (selection.Contains(labelUnit))
+                    DrawBracket(new Rect(x - r, y - r, r * 2f, r * 2f), HorusTheme.Accent, 2f, white);
+                float left = Mathf.Clamp(x + r + 4f, 0f, Screen.width - 218f);
+                float top = Mathf.Clamp(y - r - 26f, 0f, Screen.height - 24f);
+                string label = $"Factory  ·  {labelUnit.unitName}  ·  {faction}";
+                GUI.Label(new Rect(left, top, 218f, 24f),
+                    HorusWidgets.Ellipsize(label, HorusTheme.Pill, 218f), HorusTheme.Pill);
+            }
+            GUI.color = previous;
+        }
+
+        private static bool NativeIconVisible(DynamicMap map, Unit unit, Vector2 point)
+        {
+            if (!map.TryGetIcon(unit, out var icon) || icon == null) return false;
+            var image = icon.iconImage;
+            return image != null && image.isActiveAndEnabled && image.sprite != null && image.color.a > 0.01f &&
+                ((Vector2)image.transform.position - point).sqrMagnitude < 100f;
         }
 
         private void DrawPatrolDraft(Camera cam, Texture2D white)

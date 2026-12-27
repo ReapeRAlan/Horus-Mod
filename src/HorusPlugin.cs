@@ -14,8 +14,10 @@ namespace HorusMod
     public class HorusPlugin : BaseUnityPlugin
     {
         public const string PluginGuid = "com.reaperalan.horusmod";
-        public const string PluginName = "Horus Mod Starter";
-        public const string PluginVersion = "1.4.5";
+        public const string PluginName = "Horus Mod Director";
+        // BepInEx 5 expects a numeric System.Version. The release and log include the beta suffix.
+        public const string PluginVersion = "1.5.0";
+        public const string ReleaseVersion = "1.5.0-beta.1";
 
         public static new ManualLogSource Logger { get; private set; }
         public static ConfigEntry<KeyCode> HotkeyToggleMode { get; private set; }
@@ -66,7 +68,7 @@ namespace HorusMod
         private void Awake()
         {
             Logger = base.Logger;
-            HorusLog.Info("Bootstrap", $"[Horus:Bootstrap] Horus Mod v{PluginVersion} loaded at {DateTime.Now:O}");
+            HorusLog.Info("Bootstrap", $"[Horus:Bootstrap] {PluginName} v{ReleaseVersion} loaded at {DateTime.Now:O}");
             try
             {
                 var assemblyPath = typeof(HorusPlugin).Assembly.Location;
@@ -78,7 +80,7 @@ namespace HorusMod
                 HorusLog.Info("Bootstrap", $"[HORUS BUILD CHECK] Path retrieval failed: {ex.Message}");
             }
 
-            HorusLog.Info("Bootstrap", $"{PluginName} v{PluginVersion}: AWAKE CALLED. Bootstrapping.");
+            HorusLog.Info("Bootstrap", $"{PluginName} v{ReleaseVersion}: AWAKE CALLED. Bootstrapping.");
 
             // Bind configurations
             HotkeyToggleMode = Config.Bind("Controls", "ToggleHorusMode", KeyCode.F9, "Key to toggle Horus Mode");

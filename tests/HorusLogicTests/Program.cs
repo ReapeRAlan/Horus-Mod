@@ -88,6 +88,8 @@ internal static class Program
         RtsMatchLifecycleTests.Run(Check);
         CustomGroupPathTests.Run(Check);
         CatalogFavoriteTests.Run(Check);
+        DirectorLayoutTests.Run(Check);
+        VehicleHelmTests.Run(Check);
         TextInputTests.Run(Check, ReadRepoFile);
         FocusViewTests.Run(Check);
         CameraShortcutTests.Run(Check);

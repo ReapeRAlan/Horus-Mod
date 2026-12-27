@@ -7,9 +7,11 @@ using UnityEngine;
 
 internal static class Fixture
 {
+    internal static int CapNotices;
     internal static int SpawnCount, VisualCount, EarlyVisuals, Restores, Inits, Budgets;
     internal static Unit ProducedUnit;
     internal static int Attempts;
+    internal static float? GroundY = 0f;
     internal static readonly UnitDefinition Vehicle = new() { jsonKey="LightTruck1_AA", unitName="LCV25 AA", value=20f };
     private static int passed;
     private static RtsEconomyManager economy;
@@ -44,10 +46,14 @@ internal static class Fixture
         FactionRegistry.factions.Add(faction);
         if(withHQ) FactionRegistry.HQLookup[faction] = new FactionHQ();
     }
-    private static void SaveAndRestart(string label)
+    private static void StartMission(string label)
     {
         Console.WriteLine($"Scenario: {label}");
         BepInEx.Paths.ConfigPath = Path.Combine(run, label);
+        UnitRegistry.allUnits.Clear();
+        GroundY = 0f;
+        Attempts=SpawnCount=VisualCount=EarlyVisuals=Restores=Inits=Budgets=0;
+        ProducedUnit=null;
         Time.frameCount = 0;
         Time.time = 0;
         GameManager.gameState = GameState.SinglePlayer;
@@ -58,11 +64,15 @@ internal static class Fixture
         FactionRegistry.HQLookup.Clear();
         AddFaction("Primeva", true);
         AddFaction("Boscali", true);
+    }
+    private static void SaveAndRestart(string label)
+    {
+        StartMission(label);
         economy = new RtsEconomyManager { CurrentMode=HorusMode.RtsCommander };
         factories = RtsFactoryManager.Instance;
         economy.InitializeMatch();
         Check(economy.GetBudget(1) == 10000 && factories.activeFactories.Count == 0, "first mission budgets");
-        // The engine, not Horus, owns placement. Start at an enabled already placed site.
+        // Seed the lifecycle scenarios with an already placed site.
         var factory = new RtsFactory
         {
             id="site", displayName="Ground Vehicle Factory", presetName="Ground Vehicle Factory",
@@ -328,7 +338,11 @@ internal static class Fixture
         var idle = new RtsFactory { id="idle", factionId=1, factionName="Boscali",
             productionUnitKeys={"LightTruck1_AA"}, productionIntervalSeconds=1 };
         factories.activeFactories.Add(idle);
+        var survivor = new Unit();
+        idle.activeProducedUnits.AddRange(new[] { new Unit { disabled = true }, survivor,
+            new Unit { unitState = Unit.UnitState.Destroyed } });
         Tick(200);
+        Check(idle.activeProducedUnits.Single() == survivor, "idle Sandbox sites retain only live outputs");
         Check(!order.Running && SpawnCount == 0 && site.productionTimer == 8.5f, "loaded sites stay off");
         GameManager.gameState = GameState.Multiplayer;
         Spawner.i.IsServer = false;
@@ -352,7 +366,9 @@ internal static class Fixture
         var first = ProducedUnit;
         Tick(60);
         Check(SpawnCount == 2 && order.Produced == 2, "second vehicle at 60 s");
+        int beforeCap = CapNotices;
         Tick(40);
+        Check(CapNotices == beforeCap + 1, "a full factory reports its cap once until a slot opens");
         Check(SpawnCount == 2 && order.Elapsed == 0f, "full cap freezes clock until 80 s");
         first.disabled = true;
         Tick(59);
@@ -367,13 +383,14 @@ internal static class Fixture
         Check(!order.Configure(ReinforcementMode.Batch, 1, 2, 0, 1), "reject zero interval");
         Check(order.Configure(ReinforcementMode.Repeat, 2, 2, 1, 10) && factories.StartReinforcements(site),
             "two batches of two");
-        var blocker = new Unit { definition = new UnitDefinition { length = 16f } };
-        blocker.transform.position = new Vector3 { x = 11f };
+        // Occupy all front and side lanes for one attempt.
+        var blocker = new Unit { definition = new UnitDefinition { length = 500f } };
+        blocker.transform.position = new Vector3 { x = site.globalX, z = site.globalZ };
         UnitRegistry.allUnits.Add(blocker);
         Attempts = 0;
         Tick(5);
         Check(order.Elapsed == 1f && order.Produced == 0 && Attempts == 1, "blocked exit retains one ready attempt");
-        blocker.transform.position = new Vector3 { x = 16f };
+        blocker.transform.position = new Vector3 { x = site.globalX + 1000f, z = site.globalZ };
         Tick(1);
         Check(order.Produced == 1 && Attempts == 2, "single delayed retry");
         UnitRegistry.allUnits.Clear();
@@ -404,6 +421,127 @@ internal static class Fixture
         Check(factories.activeFactories.Count == 0, "Sandbox-only mission clears runtime orders");
     }
 
+    private static void PlacedFactoryScenario()
+    {
+        StartMission("fresh-ground-factory");
+        economy = new RtsEconomyManager();
+        factories = RtsFactoryManager.Instance;
+        var site = factories.CreateFactoryAtPlacement(new Vector3 { x=400f, z=900f }, 0f, "Ground Vehicle Factory", 1);
+        Check(site != null && site.enabled && site.produceUnits && site.anchorUnit != null &&
+            site.productionUnitKeys.Single() == "LightTruck1_AA", "stock vehicle site starts with a real production key");
+        Tick(200);
+        Check(SpawnCount == 0 && Attempts == 0 && Budgets == 0, "placing a Sandbox factory does not opt into production");
+        var order = site.Reinforcements;
+        Check(order.Configure(ReinforcementMode.Batch, 3, 2, 1, 3) && factories.StartReinforcements(site),
+            "host can start the freshly placed site");
+        Tick(2);
+        Check(SpawnCount == 1 && ProducedUnit.transform.position.z == 965f, "first vehicle uses the front exit");
+        UnitRegistry.allUnits.Add(ProducedUnit);
+        Tick(2);
+        Check(SpawnCount == 2 && ProducedUnit.transform.position.x != 400f,
+            "stationary delivery does not lock the first exit forever");
+        GroundY = null;
+        Tick(2);
+        Check(SpawnCount == 2 && order.Elapsed == 1f && site.lastStatus.Contains("No safe exit"),
+            "missing terrain keeps one pending delivery");
+        GroundY = -3f;
+        Tick(4);
+        Check(SpawnCount == 2 && order.Produced == 2, "no ground vehicle on the seabed");
+        GroundY = 0f;
+        Tick(4);
+        Check(SpawnCount == 3 && order.Complete && Budgets == 0, "ground recovery delivers exactly once in Sandbox");
+
+        economy.CurrentMode = HorusMode.RtsCommander;
+        site.generateIncome = false;
+        site.productionIntervalSeconds = 1f;
+        site.productionUnitKeys.Add("LightTruck1_AA");
+        GroundY = null;
+        Attempts = 0;
+        Tick(5);
+        Check(Attempts == 1 && site.productionTimer == 1f && site.currentProductionIndex == 0 &&
+            SpawnCount == 3 && economy.GetBudget(1) == 10000, "RTS waits without underground fallback, recharging or skipping the queue");
+        GroundY = 0f;
+        Tick(1);
+        Check(Attempts == 2 && SpawnCount == 4 && site.productionTimer == 0f && site.currentProductionIndex == 1 &&
+            economy.GetBudget(1) == 9980 && ProducedUnit.transform.position.x != 400f,
+            "one alternate-lane delivery and one debit after two simulated seconds");
+        GroundY = null;
+        Tick(2);
+        factories.RemoveProductionQueueItem(site, 0);
+        Check(site.currentProductionIndex == 0 && site.productionTimer == 1f,
+            "removing an earlier item preserves the waiting unit");
+        factories.RemoveProductionQueueItem(site, 0);
+        Check(site.productionTimer == 0f && site.productionRetryDelay == 0f && economy.GetBudget(1) == 9980,
+            "removing a pending unit clears its timer without a debit");
+    }
+
+    private static void NavalExitScenario()
+    {
+        StartMission("naval-exits");
+        var manager = new RtsFactoryManager();
+        var origin = new Vector3 { x = 350f, z = 900f };
+        var dock = new Building { definition = new UnitDefinition { width = 120f } };
+        dock.transform.position = origin;
+        UnitRegistry.allUnits.Add(dock);
+        var site = new RtsFactory { anchorUnit = dock, factoryType = RtsFactoryType.NavalProduction };
+        var hull = new ShipDefinition { length = 200f, unitName = "Test ship" };
+        Vector3? FindExit() => manager.GetFactoryNavalSpawnPosition(site, hull, origin,
+            new Vector3 { x = 1f }, new Vector3 { z = -1f }, 1.5f);
+
+        GroundY = 3f;
+        Check(!FindExit().HasValue && site.lastStatus.Contains("No clear naval exit"),
+            "a naval yard facing land keeps the delivery pending");
+        GroundY = -20f;
+        var first = FindExit();
+        Check(first.HasValue && first.Value.x >= origin.x + 162f && first.Value.z == origin.z &&
+            first.Value.y == 1.5f, "large hull clears the dock on the first delivery and retains sea lift");
+        var ship = new Ship { definition = hull };
+        ship.transform.position = first.Value;
+        UnitRegistry.allUnits.Add(ship);
+        var second = FindExit();
+        Check(second.HasValue && second.Value.z != origin.z && Vector3.Distance(first.Value, second.Value) >= 202f,
+            "a stationary ship leaves an alternate lane for the next delivery");
+
+        ship.definition = new ShipDefinition { length = 1000f };
+        Check(!FindExit().HasValue, "a fully occupied harbour has no fallback through another ship");
+        hull.length = 20f;
+        ship.definition = new ShipDefinition { length = 100f };
+        ship.transform.position = new Vector3 { x = origin.x + 80f, z = origin.z };
+        var farther = FindExit();
+        Check(farther.HasValue && farther.Value.x > origin.x + 80f &&
+            Vector3.Distance(ship.transform.position, farther.Value) >= 62f,
+            "when the entire first row is occupied the yard searches farther offshore");
+        ship.disabled = true;
+        site.spawnRadius = 240f;
+        Check(FindExit()?.x >= origin.x + 240f, "a cleared harbour respects the configured spawn radius");
+    }
+
+    private static void SandboxAnchorRecovery()
+    {
+        SaveAndRestart("sandbox-late-hq");
+        MissionManager.IsRunning = true;
+        Spawner.i = new Spawner();
+        Encyclopedia.i = new Encyclopedia();
+        AddFaction("Primeva", true);
+        AddFaction("Boscali", false);
+        economy = new RtsEconomyManager();
+        factories = RtsFactoryManager.Instance;
+        Check(factories.LoadInstances(), "load a Sandbox site before its HQ exists");
+        var site = factories.activeFactories.Single();
+        Check(site.Reinforcements.Configure(ReinforcementMode.Continuous, 1, 2, 1, 2) &&
+            factories.StartReinforcements(site), "host starts a waiting order");
+        Tick(10);
+        Check(VisualCount == 0 && SpawnCount == 0 && site.Reinforcements.Elapsed == 0f, "missing HQ freezes order");
+        FactionRegistry.HQLookup[FactionRegistry.factions[1]] = new FactionHQ();
+        Tick(2);
+        Check(VisualCount == 1 && SpawnCount == 1 && Budgets == 0, "HQ restores building and starts production without RTS");
+        site.anchorUnit.disabled = true;
+        factories.RecreateVirtualFactoryAnchors();
+        Tick(8);
+        Check(site.anchorDestroyed && !site.enabled && VisualCount == 1 && SpawnCount == 1,
+            "recovering missing anchors cannot revive a destroyed building");
+    }
+
     private static void Main()
     {
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
@@ -417,6 +555,9 @@ internal static class Fixture
             MissingAndWrongFaction();
             ProtectionScenario();
             SandboxScenario();
+            PlacedFactoryScenario();
+            NavalExitScenario();
+            SandboxAnchorRecovery();
             Console.WriteLine($"PASS {passed} RTS checks with simulated time and game objects.");
         }
         finally { directory.Delete(true); }

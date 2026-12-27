@@ -48,6 +48,7 @@ internal static class TextInputTests
         string ui = readRepoFile(new[] { "src", "Core", "HorusManager_UI.cs" });
         check("each Horus text field names its IMGUI control before drawing",
             AllFieldsNamed(browser) && AllFieldsNamed(ui) &&
+            browser.Contains("GUI.SetNextControlName(HorusTextInputPolicy.Prefix + \"CatalogSearch\")") &&
             ui.Contains("textInput.Observe(GUIUtility.keyboardControl, GUI.GetNameOfFocusedControl())"));
     }
 
@@ -68,7 +69,7 @@ internal static class TextInputTests
         bool found = false;
         for (int i = 0; i < lines.Length; i++)
         {
-            if (!lines[i].Contains("GUILayout.TextField(")) continue;
+            if (!lines[i].Contains("GUILayout.TextField(") && !lines[i].Contains("GUI.TextField(")) continue;
             found = true;
             if (i == 0 || !lines[i - 1].Contains("GUI.SetNextControlName(HorusTextInputPolicy.Prefix")) return false;
         }

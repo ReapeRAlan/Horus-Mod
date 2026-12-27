@@ -5,20 +5,32 @@ namespace HorusMod.UI
 {
     public static class HorusTheme
     {
-        public static readonly Color BgWindow = new Color(0.055f, 0.07f, 0.085f, 0.98f);
+        public static readonly Color BgWindow = new Color(0.082f, 0.106f, 0.132f, 0.99f);
         public static readonly Color BgPanel = new Color(0.075f, 0.095f, 0.115f, 0.98f);
         public static readonly Color BgRow = new Color(0.095f, 0.12f, 0.145f, 1f);
         public static readonly Color BgRowAlt = new Color(0.08f, 0.105f, 0.13f, 1f);
         public static readonly Color BgHover = new Color(0.13f, 0.19f, 0.23f, 1f);
-        public static readonly Color BgActive = new Color(0.08f, 0.33f, 0.42f, 1f);
-        public static readonly Color Border = new Color(0.20f, 0.29f, 0.34f, 1f);
-        public static readonly Color Accent = new Color(0.15f, 0.78f, 0.92f, 1f);
+        public static readonly Color BgActive = new Color(0.135f, 0.272f, 0.292f, 1f);
+        public static readonly Color Border = new Color(0.30f, 0.37f, 0.42f, 1f);
+        public static readonly Color Accent = new Color(0.21f, 0.91f, 0.88f, 1f);
         public static readonly Color Success = new Color(0.28f, 0.78f, 0.43f, 1f);
         public static readonly Color Warning = new Color(1f, 0.68f, 0.20f, 1f);
         public static readonly Color Danger = new Color(0.95f, 0.28f, 0.30f, 1f);
         public static readonly Color TextHi = new Color(0.93f, 0.97f, 0.98f, 1f);
-        public static readonly Color TextMid = new Color(0.70f, 0.78f, 0.82f, 1f);
-        public static readonly Color TextLow = new Color(0.47f, 0.56f, 0.61f, 1f);
+        public static readonly Color TextMid = new Color(0.81f, 0.86f, 0.89f, 1f);
+        public static readonly Color TextLow = new Color(0.69f, 0.76f, 0.81f, 1f);
+
+        // Fit the minimum editor frame on small displays, keeping hit tests in
+        // the same coordinate system as the window and its detached toolbar.
+        public static float UiScale
+        {
+            get
+            {
+                float scale = HorusPlugin.UIScale != null ? HorusPlugin.UIScale.Value : 1f;
+                if (!(scale > 0f)) scale = 1f;
+                return Mathf.Max(0.1f, Mathf.Min(scale, Mathf.Min(Screen.width / 360f, Screen.height / 320f)));
+            }
+        }
 
         private static readonly List<Texture2D> textures = new List<Texture2D>();
         private static readonly Dictionary<Color, Texture2D> pixels = new Dictionary<Color, Texture2D>();
@@ -69,6 +81,9 @@ namespace HorusMod.UI
         public static GUIStyle Tooltip { get; private set; }
         public static GUIStyle StatusBar { get; private set; }
         public static GUIStyle ResizeGrip { get; private set; }
+        internal static GUIStyle Brand, Nav, NavActive, Name, Secondary, SmallBold, Center, Input, Frame, SelectedRow, Sky;
+        internal static GUIStyle Centered(int size, Color tint, FontStyle weight) =>
+            TextStyle(size, tint, TextAnchor.MiddleCenter, weight);
 
         public static void BeginSkinScope()
         {
@@ -110,49 +125,48 @@ namespace HorusMod.UI
             Dispose();
             skinId = currentSkin;
 
-            Label = TextStyle(13, TextHi);
-            LabelSmall = TextStyle(11, TextMid);
+            Label = TextStyle(14, TextHi);
+            LabelSmall = TextStyle(12, TextMid);
             DiagnosticPass = TextStyle(13, new Color(0.57f, 1f, 0.75f), TextAnchor.MiddleLeft, FontStyle.Bold);
             DiagnosticFail = TextStyle(13, new Color(1f, 0.67f, 0.62f), TextAnchor.MiddleLeft, FontStyle.Bold);
             Notice = TextStyle(12, new Color(1f, 0.85f, 0.48f), TextAnchor.MiddleLeft, FontStyle.Bold);
             Notice.wordWrap = true;
             Hint = TextStyle(12, TextHi);
             Hint.wordWrap = true;
-            LabelMuted = TextStyle(11, TextLow);
-            LabelWrap = TextStyle(11, TextMid);
+            LabelMuted = TextStyle(12, TextLow);
+            LabelWrap = TextStyle(12, TextMid);
             LabelWrap.wordWrap = true;
             ValueRight = TextStyle(12, TextHi, TextAnchor.MiddleRight);
 
             Window = BoxStyle(BgWindow, Border, 0);
             Window.padding = new RectOffset(0, 0, 0, 0);
-            TitleBar = BoxStyle(new Color(0.045f, 0.12f, 0.15f, 1f), Accent, 0);
+            TitleBar = BoxStyle(new Color(0.08f, 0.10f, 0.13f, 1f), Accent, 0);
             TitleBar.padding = new RectOffset(10, 8, 3, 2);
-            TitleText = TextStyle(14, TextHi, TextAnchor.MiddleLeft, FontStyle.Bold);
-            TabActive = ButtonStyle(BgActive, BgHover, BgActive, Accent, TextHi, 12, FontStyle.Bold);
-            TabInactive = ButtonStyle(BgPanel, BgHover, BgActive, Border, TextMid, 12);
+            TitleText = TextStyle(16, TextHi, TextAnchor.MiddleLeft, FontStyle.Bold);
+
             SectionHeader = ButtonStyle(BgPanel, BgHover, BgActive, Border, TextHi, 12, FontStyle.Bold);
             Card = BoxStyle(BgPanel, Border, 8);
             Card.margin = new RectOffset(4, 4, 3, 3);
             ButtonPrimary = ButtonStyle(BgActive, new Color(0.1f, 0.42f, 0.52f), new Color(0.05f, 0.25f, 0.32f), Accent, TextHi, 12, FontStyle.Bold);
             ButtonSecondary = ButtonStyle(BgRow, BgHover, BgActive, Border, TextHi, 12);
             ButtonDanger = ButtonStyle(new Color(0.32f, 0.09f, 0.10f), new Color(0.48f, 0.11f, 0.12f), new Color(0.24f, 0.06f, 0.07f), Danger, TextHi, 12, FontStyle.Bold);
-            ButtonGhost = ButtonStyle(BgPanel, BgHover, BgActive, BgPanel, TextMid, 11);
+            ButtonGhost = ButtonStyle(BgPanel, BgHover, BgActive, BgPanel, TextMid, 12);
             IconButton = new GUIStyle(ButtonSecondary) { alignment = TextAnchor.MiddleCenter, padding = new RectOffset(2, 2, 2, 2) };
-            ToggleRow = new GUIStyle(GUI.skin.toggle) { fontSize = 12, richText = true, normal = { textColor = TextMid }, onNormal = { textColor = TextHi } };
+            ToggleRow = new GUIStyle(GUI.skin.toggle) { fontSize = 13, richText = true, normal = { textColor = TextMid }, onNormal = { textColor = TextHi } };
             ListRow = ButtonStyle(BgRow, BgHover, BgActive, Border, TextHi, 12);
             ListRow.alignment = TextAnchor.MiddleLeft;
             ListRowSelected = ButtonStyle(BgActive, BgHover, BgActive, Accent, TextHi, 12, FontStyle.Bold);
             ListRowSelected.alignment = TextAnchor.MiddleLeft;
             SearchField = new GUIStyle(GUI.skin.textField)
             {
-                fontSize = 12,
+                fontSize = 13,
                 padding = new RectOffset(8, 8, 5, 4),
                 normal = { background = Framed(BgRow, Border), textColor = TextHi },
                 focused = { background = Framed(BgPanel, Accent), textColor = TextHi }
             };
             SearchField.border = new RectOffset(1, 1, 1, 1);
-            Chip = ButtonStyle(BgRow, BgHover, BgActive, Border, TextMid, 10, FontStyle.Bold);
-            ChipActive = ButtonStyle(BgActive, BgHover, BgActive, Accent, TextHi, 10, FontStyle.Bold);
+            Chip = ButtonStyle(BgRow, BgHover, BgActive, Border, TextMid, 12, FontStyle.Bold);
+            ChipActive = ButtonStyle(BgActive, BgHover, BgActive, Accent, TextHi, 12, FontStyle.Bold);
             Pill = new GUIStyle(ChipActive) { alignment = TextAnchor.MiddleCenter };
             MenuPanel = BoxStyle(BgWindow, Border, 4);
             MenuItem = ButtonStyle(BgWindow, BgHover, BgActive, BgWindow, TextHi, 12);
@@ -160,7 +174,7 @@ namespace HorusMod.UI
             MenuItemDanger = new GUIStyle(MenuItem);
             MenuItemDanger.normal.textColor = Danger;
             MenuItemDanger.hover.textColor = Color.white;
-            MenuShortcut = TextStyle(11, TextLow, TextAnchor.MiddleRight);
+            MenuShortcut = TextStyle(12, TextLow, TextAnchor.MiddleRight);
             Tooltip = BoxStyle(new Color(0.025f, 0.035f, 0.045f, 0.98f), Accent, 6);
             Tooltip.wordWrap = true;
             Tooltip.normal.textColor = TextHi;
@@ -169,7 +183,24 @@ namespace HorusMod.UI
             StatusBar.normal.textColor = TextMid;
             StatusBar.alignment = TextAnchor.MiddleLeft;
             ResizeGrip = TextStyle(13, TextLow, TextAnchor.LowerRight);
-            StylesAllocatedThisFrame = 30;
+            Brand = TextStyle(21, TextHi, TextAnchor.MiddleLeft, FontStyle.Bold);
+            Name = TextStyle(17, TextHi, TextAnchor.MiddleLeft, FontStyle.Bold);
+            Secondary = TextStyle(15, TextMid);
+            SmallBold = TextStyle(13, TextHi, TextAnchor.MiddleLeft, FontStyle.Bold);
+            Nav = Centered(15, TextMid, FontStyle.Normal);
+            NavActive = Centered(15, TextHi, FontStyle.Bold);
+            Center = Centered(13, TextHi, FontStyle.Bold);
+            Sky = Centered(13, new Color(0f,0f,0f,.85f), FontStyle.Bold);
+            Frame = BoxStyle(new Color(.123f,.156f,.188f), new Color(.43f,.5f,.55f), 0);
+            SelectedRow = BoxStyle(BgActive, new Color(.23f,.64f,.66f), 0);
+            Input = new GUIStyle(SearchField) { fontSize=16, padding=new RectOffset(42,2,4,4), alignment=TextAnchor.MiddleLeft };
+            Input.normal.background = null;
+            Input.focused.background = null;
+            Input.active.background = null;
+            Input.hover.background = Input.normal.background;
+            TabActive = new GUIStyle(NavActive);
+            TabInactive = new GUIStyle(Nav);
+            StylesAllocatedThisFrame = 43;
             built = true;
         }
 
@@ -260,6 +291,7 @@ namespace HorusMod.UI
                 if (texture != null) Object.Destroy(texture);
             textures.Clear();
             pixels.Clear();
+            DirectorArt.Clear();
             built = false;
             skinId = -1;
         }

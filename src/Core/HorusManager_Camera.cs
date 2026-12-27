@@ -25,13 +25,19 @@ namespace HorusMod.Core
         private void OnApplicationFocus(bool focused)
         {
             if (!horusActive) return;
-            if (!focused) textInput.RequestRelease();
+            if (!focused)
+            {
+                // Unity may suspend Update as soon as focus is lost.
+                if (AtHelm) ReleaseVehicle(reason: "Application lost focus");
+                textInput.RequestRelease();
+            }
             inputRouter?.CancelPointerCapture();
             if (focused) SetHorusCursorLock(false);
         }
 
         internal void SetHorusCursorLock(bool locked)
         {
+            if (nativePilotHandoff) return;
             cursorLockedByHorus = locked;
             // Deactivation and scene teardown can call this while normal gameplay owns
             // the cursor. Never overwrite the game's cursor unless Horus captured it.
@@ -69,6 +75,11 @@ namespace HorusMod.Core
             {
                 if (!mapOpen && !shift)
                 {
+                    if (Following)
+                    {
+                        followDistance = FocusViewPolicy.Zoom(followDistance, scroll);
+                        return;
+                    }
                     flight.Adjust(scroll);
                     if (!hideGUI) HorusToasts.Show($"Camera speed  ×{flight.Multiplier:0.###}", gameMessage: false);
                 }
@@ -154,6 +165,9 @@ namespace HorusMod.Core
             float lateral = input != null ? input.GetAxisRaw("Move Lateral") : 0f;
             float vertical = input != null ? input.GetAxisRaw("Move Vertical") : 0f;
             lateral = keys.FilterAxis(lateral, lateral);
+            // Small stick drift should not unlatch a moving target on the same frame as F.
+            if (Following && forward * forward + lateral * lateral + vertical * vertical < 0.0225f)
+                forward = lateral = vertical = 0f;
             if (forward == 0f && lateral == 0f && vertical == 0f)
             {
                 forward = Axis(KeyCode.W, KeyCode.S);
@@ -169,6 +183,7 @@ namespace HorusMod.Core
                 return;
             }
 
+            if (Following) StopFollowing();
             float height = 0f;
             if (HorusPlugin.AdaptiveSpeed.Value)
             {

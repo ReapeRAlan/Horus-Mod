@@ -4,6 +4,12 @@ namespace HorusMod.Interaction
 {
     internal static class FocusViewPolicy
     {
+        internal static float Zoom(float distance, float wheel) =>
+            Math.Max(16f, Math.Min(20000f, distance * (wheel > 0f ? 0.8f : wheel < 0f ? 1.25f : 1f)));
+
+        internal static float HeadingResponse(float dt) =>
+            1f - (float)Math.Exp(-8f * Math.Max(0f, dt));
+
         // Positive pitch looks down. Both heights must use the same floating origin.
         internal static bool ClearsSurface(float cameraY, float surfaceY) => cameraY - surfaceY >= 4f;
 

@@ -5,6 +5,16 @@ internal static class FocusViewTests
 {
     internal static void Run(Action<string, bool> check)
     {
+        check("follow zoom round trip", FocusViewPolicy.Zoom(FocusViewPolicy.Zoom(200f, 1f), -1f) == 200f);
+        check("follow wheel has stops", FocusViewPolicy.Zoom(16f, 1f) == 16f && FocusViewPolicy.Zoom(20000f, -1f) == 20000f);
+        check("no heading motion at zero time", FocusViewPolicy.HeadingResponse(0f) == 0f);
+        foreach (int fps in new[] { 30, 60, 120 })
+        {
+            float remaining = 1f;
+            for (int i = 0; i < fps; i++) remaining *= 1f - FocusViewPolicy.HeadingResponse(1f / fps);
+            check($"follow yaw independent of fps {fps}", Math.Abs(remaining - Math.Exp(-8)) < 0.00001);
+        }
+
         // FocusPosition places the camera one radius behind the chosen forward vector.
         float EyeY(float pitch) => (float)(-391.38 + 1.5 + 50 * Math.Sin(pitch * Math.PI / 180));
         bool Visible(float pitch) => FocusViewPolicy.ClearsSurface(EyeY(pitch), -391.38f);

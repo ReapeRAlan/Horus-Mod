@@ -606,9 +606,13 @@ namespace HorusMod.Interaction
                 }
                 else
                 {
-                    Unit nearest = FindNearestMapUnit(mapPosition, 500f);
+                    // Resolve a visible editor contact in pixels, independent of
+                    // zoom and UnitRegistry timing. Placement and rally win above.
                     bool add = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
                     bool remove = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
+                    Unit cycleAfter = !add && !remove && selection.Count == 1 ? selection.Units[0] : null;
+                    Unit nearest = FactoryMapContacts.Pick(map, Input.mousePosition, cycleAfter);
+                    if (nearest == null) nearest = FindNearestMapUnit(mapPosition, 500f);
                     selection.Select(nearest, add, remove);
                 }
             }
@@ -622,7 +626,7 @@ namespace HorusMod.Interaction
             Vector3 targetVector = target.AsVector3();
             foreach (Unit unit in UnitRegistry.allUnits)
             {
-                if (unit == null || unit.disabled) continue;
+                if (unit == null || unit.disabled || unit.unitState == Unit.UnitState.Destroyed) continue;
                 Vector3 p = unit.GlobalPosition().AsVector3();
                 float dx = p.x - targetVector.x;
                 float dz = p.z - targetVector.z;

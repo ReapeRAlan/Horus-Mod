@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using HorusMod.Networking;
 
 namespace HorusMod.Interaction
 {
@@ -43,6 +44,8 @@ namespace HorusMod.Interaction
                 Completed = false;
             }
 
+            public void SetCruiseHeight(float height) => cruiseHeight = height;
+
             public void SetPreviousState(PilotBaseState state)
             {
                 if (state != null && state != this) previousState = state;
@@ -67,8 +70,10 @@ namespace HorusMod.Interaction
 
             public override void FixedUpdateState(Pilot value)
             {
-                if (aircraft == null || aircraft.disabled || aircraft.autopilot == null || aircraft.Player != null)
+                if (aircraft == null || aircraft.disabled || aircraft.autopilot == null || aircraft.Player != null ||
+                    !aircraft.IsServer || !HorusPermissions.CanSpawn())
                 {
+                    Completed = true;
                     if (value != null && value.currentState == this) value.SwitchState(previousState);
                     return;
                 }
@@ -194,6 +199,13 @@ namespace HorusMod.Interaction
                 MoveState = state
             };
             pilot.SwitchState(state);
+            return true;
+        }
+
+        internal static bool Steer(Aircraft aircraft, GlobalPosition target, float height, out string reason)
+        {
+            if (!TrySetDestination(aircraft, target, out reason)) return false;
+            active[aircraft].MoveState.SetCruiseHeight(height);
             return true;
         }
 

@@ -1,62 +1,88 @@
-# Horus Director preview
+# Horus Mod Director · Field guide
 
-Development branch based on [Starter v1.4.5](https://github.com/ReapeRAlan/Horus-Mod/tree/v1.4.5). The [latest stable download](https://github.com/ReapeRAlan/Horus-Mod/releases/latest) and [release history](https://github.com/ReapeRAlan/Horus-Mod/releases) are separate from this work. The development build still carries the stable version number. Keep it in a separate test profile and identify it by Git commit.
+**v1.5.0-beta.1** for Nuclear Option 0.35.4 on Windows x64. See [installation and rollback](../README.md#install-or-roll-back), [release notes](release-notes-1.5.0-beta.1.md) and [validation limits](validation-1.5.0-beta.1.md).
 
-## Direct a mission
+> [!WARNING]
+> This build still needs physical testing. Start as a spectator in a disposable solo mission. Back up settings and saved sites before experimenting. Direct control and cockpit protection are experimental. Remote clients and dedicated servers remain untested.
 
-1. Press **F9** in a running mission. The Place tab opens at the top with no tool armed. Choose a faction. Star a unit in the list to pin it. The shortcuts show three entries per row. Use **›** to cycle pages. Recent placements are tracked per faction for this mission, with saved recents as a fallback.
-2. Fly with **WASD**, **Q/E** and either **Shift** key. Right-drag to look around. Scroll over the world for speed, or over the panel to scroll that panel. **Ctrl + wheel** adjusts placement altitude and **Alt + wheel** turns the preview. Add Shift to either shortcut for larger steps.
-3. Select a favorite and click a valid spot. Hold Shift to keep placing compatible units. A ship preview accounts for nearby vessels and earlier members of the same group. Read the depth at the final center point. An unknown bottom is a warning. A center on land or an unresolved overlap blocks the placement. Bow, stern and draft still need a visual check.
-4. Start a group order or patrol. Fly and right-drag while choosing points. A stationary right click or Esc cancels. Open and close the map to inspect the area without losing a draft. Enter confirms a patrol of at least two points.
-5. **F10** hides Horus and suspends editor actions. The camera keeps moving. Press F10 again to resume the current tool. F9 exits. The game HUD and ongoing orders remain under the game's control.
+## Place a unit and follow it
 
-### Camera settings
+1. Press **F9**. Choose a faction in **Units** and search for a vehicle. The star saves a favorite. The clock shows recent entries. **More** opens filters. When typing, press **Enter** or click outside the search box before using movement shortcuts.
+2. Click the row to arm placement. Open the info button for **Details**. The bottom bar offers altitude, heading, formation and loadout shortcuts as appropriate. Use **Ctrl + wheel** for altitude or **Alt + wheel** for yaw. Hold **Shift** for larger steps.
+3. Click in the world or press **M** and click the map. Hold **Shift** through the click to keep placing compatible units. For ships, choose open water and check hull clearance. The preview checks the center and nearby vessels. Unknown depth, shallow water at the bow or stern and draft still need attention.
+4. Cancel an active tool before selecting. Click a unit, hold **Shift** to add another or drag a selection box. Press **F** to follow. Right-drag to orbit and use the wheel for distance. Multiple units share a frame. A blocked view can rise or release the lock. Press **F** again or move to resume free flight.
+5. In the editor, **F10** hides the interface and suspends editing. It keeps camera movement and tracking available. **M** suspends tracking while the map is open. **F9** closes Director. The keys behave differently during direct control, as explained below.
 
-The adaptive profile interpolates from 24 m/s at 10 m above the surface to 800 m/s at 1,000 m. It uses sea level when terrain is unavailable. It does not prevent terrain collisions. The wheel multiplier ranges from 0.125× to 4×, with a total speed ceiling of 6,400 m/s. Shift requests a 4× boost. F9 resets the multiplier.
+### Camera and panel
 
-In **Settings → Free camera**, turn off adaptive speed for a fixed base of 800 m/s. Disable world vertical to use the camera's local up vector. Acceleration takes 0–1 second and defaults to instant response. Releasing movement stops immediately. Adjust the near and cruise speeds in the BepInEx Camera section.
+Use **WASD** to move, **Q/E** to descend or climb, either **Shift** to boost, and right-drag to look around. Scroll over the world to change speed or over the panel to scroll its contents. Free movement can pass through hills or water. Climb with **E** or follow a visible unit to recover.
+
+Adaptive speed ranges from 24 m/s at 10 m above the surface to 800 m/s at 1,000 m by default. The wheel changes the multiplier from 0.125× to 4×. Shift requests another 4×, up to 6,400 m/s. **Settings → Free camera** offers fixed speed, world or camera vertical movement and adjustable acceleration.
+
+Use the gear for **Settings**. Choose **Compact**, **Standard** or **Wide**, toggle the bottom action bar, or use **Fit sidebar**. **Previous layout** recalls the saved layout. **Ctrl+F10** in the editor resets the window and scale. The compass and flight status appear when space permits.
+
+## Give orders
+
+Select units and open **Orders**. A quick right-click on terrain issues Move. A right-drag rotates the camera. **Alt + right-click** opens the terrain menu. Choose **Attack-Move**, **Attack Target**, **Guard/Escort** or **Patrol** for eligible units. Attack orders use contacts known to the unit's HQ. For patrols, left-click two or more points, use **Backspace** to undo a point and **Enter** to confirm. **Esc** cancels the draft.
+
+Use **H** to hold, **Ctrl+1–9** to save a selection and **1–9** to recall it. **Ctrl+A** selects tracked Horus spawns. **Ctrl+D** duplicates eligible units. **Delete** and middle-click respect [deletion settings](../README.md#safe-delete). Duplication bypasses RTS purchase checks.
+
+## Control one unit
+
+In a running solo mission, close the map and select one active, locally simulated AI unit. Clear its tactical orders. Choose the direct action in **Orders** or the unit context menu. Check the reason shown if it is disabled.
+
+| Action | Controls and limits |
+| --- | --- |
+| **Drive vehicle** | Hold **W** to drive and **A/D** to steer. **S** or **Space** brakes. Ground vehicles use native steering and obstacle handling. Release hold and move an anchored vehicle first. Locked, slung and immobile vehicles are ineligible. |
+| **Take helm** | **W/S** apply forward or reverse thrust. **A/D** control the rudder. **Space** brakes. The ship needs active propulsion. |
+| **Enter cockpit** | Use the game's normal flight and weapon bindings. Start as a spectator with no aircraft, pending spawn or dismounted pilot. If assigned to a faction, select its aircraft. The aircraft needs a working cockpit and AI crew. |
+| **Guide via AI** | This separate option sends guidance to the AI. Use **A/D** for heading, **Q/E** for aircraft height, **W** to go and **S** to stop on the surface. |
+
+**Surface controls.** Weapons stay automatic. **C** changes view. The cab view depends on the model. Use the wheel for external camera distance. Opening the map ends surface control and AI guidance.
+
+**Aircraft controls.** Horus borrows pilot input without transferring aircraft ownership. Opening and closing **M**, pausing and resuming, or changing views on the same aircraft should keep the seat. In cockpit view, check the selected weapon and ammunition panel. The beta binds the current station on each entry and restores the flight HUD on return from an external view or map. Check that weapon information is enabled in the game's HUD settings. Unarmed aircraft may have no station to show.
+
+**Return to AI.** With the map closed and play resumed, use **Esc** or **F9**. **F10** also returns control and leaves the Director panel visible. Press **F9** again from the editor to leave Director. Losing application focus, losing the unit or a real player taking over can end control. Look for the control release reason in `BepInEx/LogOutput.log` if this happens unexpectedly.
+
+## Leaving the cockpit in solo play
+
+When flying **your own aircraft**, use its camera and enable flight controls before pressing **F9**. Horus can refuse entry if it cannot identify your aircraft. In a borrowed cockpit, **F9** hands that aircraft back to the AI and returns to Director.
+
+- **SIM PAUSED** means the solo simulation clock has stopped. Horus attempts this for parked, low, slow or steeply banked aircraft and when guidance becomes unavailable or critical. You can still move the free camera and use the editor. Factory timers, income and driving wait for simulation time. **F9** returns to your aircraft and restores the previous running speed when Horus owns the pause. Close a native pause menu separately.
+- **AP / CRUISE** requests course guidance and at least 800 m clearance. **AP / HOVER** requests a hover at the original position with at least 120 m clearance. These indicators describe requests. Watch for actual altitude or speed loss and press **F9** to resume flying if needed.
+- For a level fixed-wing aircraft the guidance check requires at least 150 m above ground and 65 m/s. Rotorcraft require 25 m. Descent adds six seconds of projected altitude loss to the entry margin. Weight, damage, terrain and available power can still lead to a crash.
+
+The pause affects the whole solo mission. To keep production moving without piloting, start as a spectator. In multiplayer use spectator mode with flight controls disabled. Only the host can place or command units.
 
 ## Reinforcements without an economy
 
-In single player or as host, keep **Sandbox Mode** selected. Open **RTS → Factories & reinforcements**, choose a production preset, arm factory placement and click in the world. Select the site and check its queue. Choose **Pick rally point** and click the world or map to mark the destination. Right-drag to adjust your view. Right click or Esc cancels.
+1. In solo play or as host, choose **Sandbox Mode** and a faction with an active HQ. Open **Factories → Build**, select **Ground Vehicle Factory** and choose **Place factory on world or map**. Click clear ground. **Economy Outpost** provides RTS income only.
+2. Open **Sites**. Check the queue, building and site status. Use **Pick rally point** and click in the world or on the map. A stationary right-click or **Esc** cancels.
+3. Choose the interval, maximum active count and production mode. Select **Start free reinforcements** on each site that should produce.
 
-| Mode | When production stops |
+| Mode | Delivery behavior |
 | --- | --- |
-| One batch | The requested number of units has been delivered. |
-| Repeat | The requested number of batches has been delivered. Each unit uses one interval. |
-| Continuous | The host pauses or cancels the order. |
-| Replenish | Production waits at the target active count and resumes after a loss. |
+| One batch | Deliver the requested number of units. |
+| Repeat | Deliver a set number of batches, one unit per interval. |
+| Continuous | Keep delivering while there is space and the order is running. |
+| Replenish | Wait at the active target and fill vacancies after losses. |
 
-Set the interval, quantity and maximum active units. Select **Start free reinforcements** on each intended site. The lower of the order limit and the site's positive limit applies. A full site freezes the clock. A blocked exit keeps one pending delivery and retries after two simulation seconds. Proximity checks are conservative approximations.
+The lower positive limit between the order and the site applies. A full site freezes the timer. Blocked exits keep a delivery pending and retry after two simulation seconds. For example, set one batch of three with a 30-second interval and two active slots. After two deliveries, remove one unit to let the third cycle run.
 
-For a quick test use a ground vehicle factory, one batch of three, a 30-second interval and a cap of two. Expect vehicles at 30 s and 60 s. Remove the first at 80 s and expect the last at 110 s. A second, untouched factory should stay idle. No budget or income should appear. Manual placement remains free.
+### Find the factory's units
 
-F9 and F10 leave production running. Entering RTS pauses free orders and retains the existing RTS budget reset behavior. Returning to Sandbox requires explicit resume. Cancel a pending free order in Sandbox before changing its queue. Free orders are session-only. Loading saved sites starts them with free production off. Existing site autosave still applies, so back up factory data before testing.
+With Director visible in **solo** play, cancel placement and rally tools, then open **M**. Brackets mark live outputs tracked by the factory. Hover for the name and faction. A click selects a contact. Repeat the click to cycle contacts that share a screen pixel. Zoom in to separate them. Close the map and press **F** to follow the selected unit.
 
-## Verification
+These extra markers can include other factions in the solo editor. They leave the combat HUD and native detection unchanged. A saved site starts a new mission without its old produced units. If no new marker appears, check the live count, active cap, simulation clock, faction HQ, building and exit clearance.
 
-Run the following from the repository root with the .NET 8 SDK and PowerShell.
+### Switch modes and save
 
-```powershell
-dotnet run --project tests/HorusLogicTests -c Release
-dotnet run --project tests/AircraftSimulation -c Release
-dotnet run --project tests/DirectorSimulation -c Release
-./tests/RtsSimulation/Run.ps1
-```
+Production continues with the panel hidden or Director closed while simulation time advances. Entering **RTS Commander Mode** resets faction budgets and pauses free orders. Returning to Sandbox requires an explicit resume. Cancel a pending free order before changing its queue. Free orders last only for the session.
 
-The director simulation links the production camera and input router against stand-ins for Unity, game input and destinations. The RTS simulation substitutes the game spawner. These tests cannot establish binary compatibility, actual collision clearance, native camera restoration or replication.
+Use **Factories → Files → Save Factories** to record sites and queues. Edits can autosave. The installation shares one saved list across maps. Loading sites can replace live edits and starts free production off. Read [factory persistence](../README.md#saving-and-restoring-factories) before changing scenarios.
 
-### In-game checks pending
+## Suggested first retest
 
-Use a separate Windows x64 game profile with BepInEx 5 and a single Horus DLL. Record the exact game version, Steam build, map, control device and other mods. Run the stable build and this branch separately. Set `$game` to the local game directory first.
+Use a disposable solo mission. Try one ground delivery and one aircraft delivery, select each on the map and follow it. Drive or steer an eligible unit and return control. Enter a C-75 with a known loadout, cycle weapons, change view, open and close the map, then leave and re-enter the same aircraft. Check weapon selection, ammunition and the HUD after each step. Separately test **F9** from your own parked aircraft and from stable flight with room to recover.
 
-```powershell
-dotnet build HorusMod.csproj -c Release "-p:NuclearOptionDir=$game" -p:SkipPluginCopy=true
-if ($LASTEXITCODE -ne 0) { throw "Build failed" }
-./tests/VerifyGameBindings.ps1 -GameDir $game -Plugin ./bin/Release/net472/HorusMod.dll
-```
-
-- On Heartland and Cold Front in Inverno Highlands, enter and leave 20 times. Test pitch, Shift, scroll, text focus, Alt+Tab during a drag, returning to the cockpit and restarting the mission. Check for stuck input or a visible ghost after F10.
-- Test a single vehicle, a mixed group, an aircraft, a building and a ship five times each where supported. Check aircraft presets and livery on the C-75, Q-4D and available HLT variants. Check ship spacing near a coast, open water, an occupied harbor and a missing seabed sample.
-- Check a rally click, a blocked exit, an inactive site, a destroyed anchor, a missing HQ and a reload. Check orders continue while the editor is closed. Verify the host alone can enable free production and clients cannot place, delete or order units.
-- Confirm terrain samples, wheel direction, UI scaling, menu capture and command feedback with real mouse input. Review the BepInEx log for missing API members or skipped definitions. A direct game API change can still require a rebuild.
+Record the exact game and mod versions, map, model, loadout, inputs and release reason. Share only a relevant log excerpt with personal information removed. See [validation and limits](validation-1.5.0-beta.1.md) for test scope.

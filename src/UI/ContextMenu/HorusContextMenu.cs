@@ -183,7 +183,7 @@ namespace HorusMod.UI.ContextMenu
 
         private static Rect ClampToScreen(Vector2 position, float width, float height)
         {
-            float scale = HorusPlugin.UIScale != null ? Mathf.Max(0.1f, HorusPlugin.UIScale.Value) : 1f;
+            float scale = HorusTheme.UiScale;
             float screenWidth = Screen.width / scale;
             float screenHeight = Screen.height / scale;
             if (position.x + width > screenWidth) position.x -= width;
